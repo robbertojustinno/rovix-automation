@@ -1,5 +1,5 @@
 import { z } from "zod";
-export const statuses=["Disponível","Em lançamento","Beta","Em desenvolvimento","Projeto personalizado","Demonstração","Lista de espera","Descontinuado","Oculto"] as const;
+export const statuses=["Disponível","Em lançamento","Beta","Em desenvolvimento","Projeto personalizado","Demonstração","Lista de espera","Pausado","Descontinuado","Oculto"] as const;
 export const billings=["gratuito","compra única","mensal","anual","por usuário","por dispositivo","por empresa","orçamento"] as const;
 const url=z.string().url().or(z.literal(""));
 export const planSchema=z.object({id:z.string(),nome:z.string(),descricao:z.string(),preco:z.number().nonnegative().nullable(),moeda:z.string(),periodicidade:z.string(),recursos:z.array(z.string()),destaque:z.boolean(),desconto:z.number().optional(),precoPromocional:z.number().optional(),validadeDaPromocao:z.string().optional(),linkDeCompra:url.optional(),ativo:z.boolean()});

@@ -13,6 +13,63 @@ window.ROVIX_HUB_CONFIG = {
   },
   "SYSTEMS": [
     {
+      "id": "social-agent",
+      "group": "Social Agent",
+      "items": [
+        {
+          "name": "ROVIX Social Agent",
+          "image": "/images/products/rovix-social-agent-showcase.svg",
+          "description": "Conteúdo institucional da ROVIX no Instagram, da criação à publicação.",
+          "status": "PRODUÇÃO",
+          "type": "Instagram · ROVIX Automation",
+          "links": [
+            {
+              "label": "Abrir ROVIX Social Agent",
+              "url": "/mediaagente/"
+            }
+          ]
+        },
+        {
+          "name": "ORPHEUS Social Agent",
+          "image": "/images/products/orpheus-social-agent-20261005.webp",
+          "description": "Conteúdo do universo CIPHER para o perfil @protocolorpheus.",
+          "status": "PRODUÇÃO",
+          "type": "Instagram · CIPHER / ORPHEUS",
+          "links": [
+            {
+              "label": "Abrir ORPHEUS Social Agent",
+              "url": "/orpheus-social-agent/"
+            }
+          ]
+        },
+        {
+          "name": "ROVIX LinkedIn Agent",
+          "image": "/images/hub/linkedin-agent-20261005.webp",
+          "description": "Criação, prévias, aprovação e agendamento de publicações profissionais.",
+          "status": "PRODUÇÃO",
+          "type": "LinkedIn · ROVIX",
+          "links": [
+            {
+              "label": "Abrir LinkedIn Agent",
+              "url": "/linkedinsocialagent/"
+            }
+          ]
+        },
+        {
+          "name": "Depois do Beijo Social Agent",
+          "description": "Painel de conteúdo da influenciadora virtual Nina Akiyama.",
+          "status": "PRIVADO",
+          "type": "Instagram · @depoisdobeijo.nina",
+          "links": [
+            {
+              "label": "Abrir Depois do Beijo",
+              "url": "https://depois-do-beijo-social-agent.norcrj.chatgpt.site/"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "group": "ROVIX",
       "icon": "🚀",
       "items": [
@@ -64,19 +121,6 @@ window.ROVIX_HUB_CONFIG = {
         
         
         {
-          "name": "ROVIX LinkedIn Agent",
-          "image": "/images/hub/linkedin-agent-20261005.webp",
-          "description": "Criação, prévias, aprovação e agendamento de publicações no LinkedIn.",
-          "status": "PRODUÇÃO",
-          "type": "Marketing / LinkedIn",
-          "links": [
-            {
-              "label": "Abrir LinkedIn Agent",
-              "url": "https://rovixautomation.com.br/linkedinsocialagent/"
-            }
-          ]
-        },
-        {
           "name": "ROVIX Automation / ROVIX HUB",
           "image": "/images/rovix-hero-20261005.webp",
           "description": "Plataforma central ROVIX e intranet de acesso aos sistemas e projetos.",
@@ -90,19 +134,6 @@ window.ROVIX_HUB_CONFIG = {
             {
               "label": "GitHub",
               "url": "https://github.com/robbertojustinno/rovix-automation"
-            }
-          ]
-        },
-        {
-          "name": "ROVIX Social Agent",
-          "image": "/images/products/orpheus-social-agent-20261005.webp",
-          "description": "Agente de mídia da ROVIX para criação, aprovação, agendamento e publicação automática de conteúdo no Instagram.",
-          "status": "PRODUÇÃO",
-          "type": "IA / Marketing / Social",
-          "links": [
-            {
-              "label": "Abrir Media Agent",
-              "url": "https://www.rovixautomation.com.br/mediaagente/"
             }
           ]
         },
@@ -423,7 +454,7 @@ window.ROVIX_HUB_CONFIG = {
           "name": "AmigoPet",
           "image": "/images/hub/amigopet-20261005.webp",
           "description": "Plataforma para serviços e gestão de cuidados com animais.",
-          "status": "PRODUÇÃO",
+          "status": "PAUSADO",
           "type": "Web / Mobile",
           "links": [
             {
@@ -520,19 +551,6 @@ window.ROVIX_HUB_CONFIG = {
             }
           ]
         },
-        {
-          "name": "ORPHEUS Social Agent",
-          "image": "/images/products/orpheus-social-agent-20261005.webp",
-          "description": "Agente independente de mídia do universo CIPHER / ORPHEUS, dedicado à criação, aprovação, agendamento e publicação de conteúdo no Instagram @protocolorpheus.",
-          "status": "PRODUÇÃO",
-          "type": "IA / Marketing / Social",
-          "links": [
-            {
-              "label": "Abrir ORPHEUS Social Agent",
-              "url": "https://www.rovixautomation.com.br/orpheus-social-agent/"
-            }
-          ]
-        }
       ]
     },
     {
