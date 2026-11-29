@@ -57,13 +57,14 @@ window.ROVIX_HUB_CONFIG = {
         },
         {
           "name": "Depois do Beijo Social Agent",
+          "image": "/images/hub/depois-do-beijo-nina.webp",
           "description": "Painel de conteúdo da influenciadora virtual Nina Akiyama.",
           "status": "PRIVADO",
           "type": "Instagram · @depoisdobeijo.nina",
           "links": [
             {
               "label": "Abrir Depois do Beijo",
-              "url": "https://depois-do-beijo-social-agent.norcrj.chatgpt.site/"
+              "url": "/depois-do-beijo-social-agent/"
             }
           ]
         }
