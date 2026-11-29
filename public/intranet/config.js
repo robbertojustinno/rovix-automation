@@ -64,7 +64,7 @@ window.ROVIX_HUB_CONFIG = {
           "links": [
             {
               "label": "Abrir Depois do Beijo",
-              "url": "/depois-do-beijo-social-agent/"
+              "url": "/ninaakiyama.html"
             }
           ]
         }
