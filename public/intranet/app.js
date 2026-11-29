@@ -8,6 +8,7 @@ const logoutButton = document.getElementById("logoutButton");
 const welcomeText = document.getElementById("welcomeText");
 const systemsContainer = document.getElementById("systemsContainer");
 const projectSearch = document.getElementById("projectSearch");
+const socialAgentShortcut = document.getElementById("socialAgentShortcut");
 const searchEmpty = document.getElementById("searchEmpty");
 const apiDot = document.getElementById("apiDot");
 const apiStatusTitle = document.getElementById("apiStatusTitle");
@@ -77,10 +78,27 @@ function renderSystems() {
     if (!items.length) return;
     visibleItems += items.length;
 
+    const section = document.createElement("section");
+    section.className = "system-group";
+    if (group.id) {
+      section.id = group.id;
+      section.classList.add("social-agent-group");
+      section.setAttribute("aria-labelledby", `${group.id}-title`);
+    }
+
     const title = document.createElement("div");
     title.className = "group-title";
-    title.innerHTML = `<span>${group.icon}</span><h3>${group.group}</h3>`;
-    systemsContainer.appendChild(title);
+    if (group.icon) {
+      const icon = document.createElement("span");
+      icon.textContent = group.icon;
+      icon.setAttribute("aria-hidden", "true");
+      title.appendChild(icon);
+    }
+    const heading = document.createElement("h3");
+    heading.textContent = group.group;
+    if (group.id) heading.id = `${group.id}-title`;
+    title.appendChild(heading);
+    section.appendChild(title);
 
     const grid = document.createElement("div");
     grid.className = "system-grid";
@@ -90,7 +108,7 @@ function renderSystems() {
       card.className = "system-card card";
 
       card.innerHTML = `
-        ${item.image ? `<div class="system-art"><img src="${item.image}" alt="${item.name}" loading="lazy" /></div>` : ""}
+        ${item.image ? `<div class="system-art"><img src="${item.image}" alt="" loading="lazy" /></div>` : ""}
         <div class="system-card-body">
           <header>
             <h4>${item.name}</h4>
@@ -121,12 +139,19 @@ function renderSystems() {
       grid.appendChild(card);
     });
 
-    systemsContainer.appendChild(grid);
+    section.appendChild(grid);
+    systemsContainer.appendChild(section);
   });
   searchEmpty.classList.toggle("hidden", visibleItems > 0);
 }
 
 projectSearch.addEventListener("input", renderSystems);
+socialAgentShortcut.addEventListener("click", () => {
+  if (projectSearch.value) {
+    projectSearch.value = "";
+    renderSystems();
+  }
+});
 
 async function login(username, password) {
   const url = `${CONFIG.API_BASE_URL}${CONFIG.ENDPOINTS.login}`;
