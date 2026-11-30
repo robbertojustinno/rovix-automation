@@ -71,6 +71,149 @@ window.ROVIX_HUB_CONFIG = {
       ]
     },
     {
+      "id": "nomad",
+      "group": "NOMAD",
+      "icon": "🖥️",
+      "items": [
+        {
+          "name": "Painel NOMAD e Mapas",
+          "description": "Command Center do servidor. Abra o gerenciador de mapas no painel para acessar o material offline.",
+          "status": "ACESSO PROTEGIDO",
+          "type": "Painel · Mapas offline",
+          "links": [
+            {
+              "label": "Abrir painel e mapas",
+              "url": "https://nomad.tagcheck.com.br/"
+            },
+            {
+              "label": "Painel via Tailscale",
+              "url": "http://100.102.241.3:8080"
+            },
+            {
+              "label": "Painel na rede local",
+              "url": "http://192.168.3.134:8080"
+            },
+            {
+              "label": "Painel no Dell",
+              "url": "http://127.0.0.1:8080/home"
+            }
+          ]
+        },
+        {
+          "name": "Desktop remoto",
+          "description": "Abra o desktop do Dell no navegador. No cliente de Área de Trabalho Remota, use 100.102.241.3:3389 pelo Tailscale.",
+          "status": "ACESSO PROTEGIDO",
+          "type": "noVNC · RDP",
+          "links": [
+            {
+              "label": "Abrir Desktop remoto",
+              "url": "https://desktop.tagcheck.com.br/vnc.html"
+            }
+          ]
+        },
+        {
+          "name": "Kolibri",
+          "description": "Plataforma de cursos e conteúdo educacional offline.",
+          "status": "ACESSO PROTEGIDO",
+          "type": "Educação · Conteúdo offline",
+          "links": [
+            {
+              "label": "Abrir Kolibri",
+              "url": "https://kolibri.tagcheck.com.br/"
+            },
+            {
+              "label": "Kolibri via Tailscale",
+              "url": "http://100.102.241.3:8310"
+            },
+            {
+              "label": "Kolibri no Dell",
+              "url": "http://127.0.0.1:8310"
+            }
+          ]
+        },
+        {
+          "name": "Kiwix e Wikipédia offline",
+          "description": "Abra a biblioteca offline do NOMAD, incluindo a Wikipédia em português.",
+          "status": "REDE PRIVADA",
+          "type": "Biblioteca · Conteúdo offline",
+          "links": [
+            {
+              "label": "Kiwix via Tailscale",
+              "url": "http://100.102.241.3:8090"
+            },
+            {
+              "label": "Kiwix no Dell",
+              "url": "http://127.0.0.1:8090"
+            }
+          ]
+        },
+        {
+          "name": "CyberChef",
+          "description": "Ferramenta para converter, decodificar e analisar dados.",
+          "status": "REDE PRIVADA",
+          "type": "Ferramentas · Análise de dados",
+          "links": [
+            {
+              "label": "CyberChef via Tailscale",
+              "url": "http://100.102.241.3:8100"
+            },
+            {
+              "label": "CyberChef no Dell",
+              "url": "http://127.0.0.1:8100"
+            }
+          ]
+        },
+        {
+          "name": "Dozzle",
+          "description": "Visualize os logs dos contêineres do servidor.",
+          "status": "REDE PRIVADA",
+          "type": "Administração · Logs",
+          "links": [
+            {
+              "label": "Dozzle via Tailscale",
+              "url": "http://100.102.241.3:9999"
+            }
+          ]
+        },
+        {
+          "name": "Ollama",
+          "description": "Endereço da API de modelos locais do NOMAD.",
+          "status": "REDE PRIVADA",
+          "type": "IA local · API",
+          "links": [
+            {
+              "label": "Abrir endereço da API Ollama",
+              "url": "http://100.102.241.3:11434"
+            }
+          ]
+        },
+        {
+          "name": "Qdrant",
+          "description": "Endereço HTTP do banco vetorial do NOMAD.",
+          "status": "REDE PRIVADA",
+          "type": "Banco vetorial · API",
+          "links": [
+            {
+              "label": "Abrir endereço HTTP do Qdrant",
+              "url": "http://100.102.241.3:6333"
+            }
+          ]
+        },
+        {
+          "name": "Terminal SSH",
+          "description": "Conecte o Tailscale e use ssh justino@100.102.241.3 no terminal. O atalho usa o cliente SSH cadastrado no dispositivo.",
+          "status": "REDE PRIVADA",
+          "type": "Administração · Terminal",
+          "links": [
+            {
+              "label": "Abrir cliente SSH",
+              "url": "ssh://justino@100.102.241.3"
+            }
+          ]
+        }
+      ]
+    },
+    {
       "group": "ROVIX",
       "icon": "🚀",
       "items": [

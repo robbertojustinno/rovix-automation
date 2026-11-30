@@ -8,7 +8,7 @@ const logoutButton = document.getElementById("logoutButton");
 const welcomeText = document.getElementById("welcomeText");
 const systemsContainer = document.getElementById("systemsContainer");
 const projectSearch = document.getElementById("projectSearch");
-const socialAgentShortcut = document.getElementById("socialAgentShortcut");
+const groupShortcuts = document.querySelectorAll("#socialAgentShortcut, #nomadShortcut");
 const searchEmpty = document.getElementById("searchEmpty");
 const apiDot = document.getElementById("apiDot");
 const apiStatusTitle = document.getElementById("apiStatusTitle");
@@ -82,7 +82,7 @@ function renderSystems() {
     section.className = "system-group";
     if (group.id) {
       section.id = group.id;
-      section.classList.add("social-agent-group");
+      if (group.id === "social-agent") section.classList.add("social-agent-group");
       section.setAttribute("aria-labelledby", `${group.id}-title`);
     }
 
@@ -146,11 +146,13 @@ function renderSystems() {
 }
 
 projectSearch.addEventListener("input", renderSystems);
-socialAgentShortcut.addEventListener("click", () => {
-  if (projectSearch.value) {
-    projectSearch.value = "";
-    renderSystems();
-  }
+groupShortcuts.forEach(shortcut => {
+  shortcut.addEventListener("click", () => {
+    if (projectSearch.value) {
+      projectSearch.value = "";
+      renderSystems();
+    }
+  });
 });
 
 async function login(username, password) {
