@@ -56,6 +56,19 @@ window.ROVIX_HUB_CONFIG = {
           ]
         },
         {
+          "name": "Palavra de Cada Dia",
+          "image": "/images/products/rovix-social-agent-showcase.svg",
+          "description": "Roteiros, vídeos e calendário do canal cristão no TikTok.",
+          "status": "PRÉVIA",
+          "type": "TikTok · Verdade Ativa",
+          "links": [
+            {
+              "label": "Abrir painel",
+              "url": "/PalavraDeCadaDia.Html"
+            }
+          ]
+        },
+        {
           "name": "Depois do Beijo Social Agent",
           "image": "/images/hub/depois-do-beijo-nina.webp",
           "description": "Painel de conteúdo da influenciadora virtual Nina Akiyama.",
