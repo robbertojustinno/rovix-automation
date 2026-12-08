@@ -59,7 +59,7 @@ window.ROVIX_HUB_CONFIG = {
           "name": "Palavra de Cada Dia",
           "image": "/images/products/rovix-social-agent-showcase.svg",
           "description": "Roteiros, vídeos e calendário do canal cristão no TikTok.",
-          "status": "PRÉVIA",
+          "status": "PRIVADO",
           "type": "TikTok · Verdade Ativa",
           "links": [
             {
