@@ -25,8 +25,39 @@ $('edit').onsubmit=action(async ev=>{const row=Object.fromEntries(new FormData($
 $('nav').onclick=e=>{if(e.target.dataset.tab)show(e.target.dataset.tab)};
 $('app').addEventListener('click',async e=>{if(e.target.dataset.id)editor(posts.find(p=>p.id===e.target.dataset.id));if(e.target.dataset.preview){const v=videos.find(v=>v.id===e.target.dataset.preview);const {signedUrl}=checked(await db.storage.from('videos').createSignedUrl(v.storage_path,600));const player=document.createElement('video');player.controls=true;player.src=signedUrl;$('player').replaceChildren(player)}});
 async function enter(u){user=u;await refresh();document.body.className='logged-in';show('Visão geral')}
-$('loginForm').onsubmit=action(async()=>{const data=checked(await db.auth.signInWithPassword({email:$('email').value.trim(),password:$('pass').value}));$('pass').value='';await enter(data.user)});
+const aliasKey='verdade-ativa.admin.email';
+function loginEmail(){
+ const name=$('email').value.trim();
+ if(name.toLowerCase()!=='admin') return name;
+ const email=localStorage.getItem(aliasKey);
+ if(!email) throw Error('Abra Configurar acesso admin neste navegador e confirme seu e-mail.');
+ return email;
+}
+$('sendCode').onclick=action(async()=>{
+ const email=$('setupEmail').value.trim();
+ if(!$('setupEmail').reportValidity()) return;
+ checked(await db.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname}));
+ $('error').textContent='Confira o e-mail. Use o código recebido ou abra o link de recuperação neste navegador para definir sua senha.';
+});
+$('setupAdmin').onsubmit=action(async()=>{
+ const email=$('setupEmail').value.trim();
+ checked(await db.auth.verifyOtp({email,token:$('setupCode').value.trim(),type:'recovery'}));
+ await finishRecovery();
+});
+async function finishRecovery(){
+ const result=checked(await db.auth.updateUser({password:$('setupPass').value}));
+ localStorage.setItem(aliasKey,result.user.email);
+ $('setupPass').value=''; $('setupCode').value='';
+ await enter(result.user);
+}
+let recovering=/(?:[#&?])type=recovery(?:&|$)/.test(location.href);
+function recoveryView(){recovering=true;document.body.className='logged-out';$('setupAdmin').parentElement.open=true;$('loginForm').hidden=true;
+ $('setupCode').required=false;$('setupEmail').required=false;
+ $('setupAdmin').onsubmit=action(finishRecovery);$('error').textContent='Defina a nova senha e toque em Confirmar acesso.';}
+db.auth.onAuthStateChange(event=>{if(event==='PASSWORD_RECOVERY')recoveryView()});
+if(recovering)recoveryView();
+$('loginForm').onsubmit=action(async()=>{const data=checked(await db.auth.signInWithPassword({email:loginEmail(),password:$('pass').value}));$('pass').value='';await enter(data.user)});
 $('logout').onclick=action(async()=>{checked(await db.auth.signOut());location.reload()});
 const Speech=window.SpeechRecognition||window.webkitSpeechRecognition;
 if(Speech){const mic=document.createElement('button');mic.textContent='Comando de voz';mic.type='button';document.querySelector('header').append(mic);mic.onclick=()=>{const speech=new Speech();speech.lang='pt-BR';speech.onresult=e=>{const norm=x=>x.normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase();const cmd=norm(e.results[0][0].transcript);const tab=tabs.find(t=>cmd.includes(norm(t)));if(tab)show(tab);else notify('Diga o nome de uma seção, por exemplo: abrir calendário.')};speech.onerror=()=>notify('Microfone indisponível. Use o menu para navegar.');speech.start()}}
-const session=checked(await db.auth.getSession()).session;if(session)enter(session.user).catch(e=>$('error').textContent=e.message);
+const session=checked(await db.auth.getSession()).session;if(session&&!recovering)enter(session.user).catch(e=>$('error').textContent=e.message);
