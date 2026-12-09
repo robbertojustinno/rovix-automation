@@ -1,4 +1,4 @@
-import {randomBytes,randomUUID,timingSafeEqual,createHash} from 'node:crypto';
+import {createCipheriv,randomBytes,randomUUID,timingSafeEqual,createHash} from 'node:crypto';
 import {S3Client,GetObjectCommand,PutObjectCommand,DeleteObjectCommand,ListObjectsV2Command} from '@aws-sdk/client-s3';
 import {getSignedUrl} from '@aws-sdk/s3-request-presigner';
 const bucket=process.env.R2_BUCKET||'rovix-drive';
@@ -65,6 +65,32 @@ if(!secret)return send(503,{error:'Login indisponível'});
 if(username!=='admin'||typeof password!=='string'||!timingSafeEqual(digest(password),digest(secret))){attempts.set(ip,{count:limit?.until>Date.now()?limit.count+1:1,until:Date.now()+300000});return send(401,{error:'Usuário ou senha incorretos'})}
 attempts.delete(ip);const token=randomBytes(32).toString('hex');sessions.set(token,{until:Date.now()+8*3600000});return send(200,{token})}
 const token=(req.headers.authorization||'').replace(/^Bearer /,'');if(!(sessions.get(token)?.until>Date.now()))return send(401,{error:'Entre novamente.'});
+if (op.startsWith('tiktok/') && req.method === 'POST') {
+  const key = process.env.VERDADE_TIKTOK_CLIENT_KEY;
+  const secret = process.env.VERDADE_TIKTOK_CLIENT_SECRET;
+  if (!key || !secret) return send(503, {error:'Configure as credenciais do aplicativo TikTok no Render.'});
+  const redirect = 'https://rovixautomation.com.br/verdade-ativa/tiktok-retorno.html';
+  const session = sessions.get(token);
+  if (op === 'tiktok/start') {
+    const state = randomBytes(32).toString('hex');
+    session.oauth = {state, until:Date.now()+600000};
+    const params = new URLSearchParams({client_key:key, response_type:'code', scope:'user.info.basic,video.upload', redirect_uri:redirect, state});
+    return send(200, {url:'https://www.tiktok.com/v2/auth/authorize/?'+params});
+  }
+  if (op === 'tiktok/finish') {
+    const {code,state} = JSON.parse(await body(req,8192));
+    if (!session.oauth || session.oauth.until <= Date.now() || session.oauth.state !== state || typeof code !== 'string' || !code) return send(400,{error:'Autorização inválida ou expirada. Inicie novamente pelo painel.'});
+    delete session.oauth;
+    const response = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {method:'POST',body:new URLSearchParams({client_key:key,client_secret:secret,grant_type:'authorization_code',code,redirect_uri:redirect}),signal:AbortSignal.timeout(15000)});
+    const credentials = await response.json();
+    if (!response.ok || !credentials.access_token || !credentials.open_id) return send(400,{error:'O TikTok recusou a autorização.'});
+    const iv = randomBytes(12);
+    const cipher = createCipheriv('aes-256-gcm',digest(secret),iv);
+    const encrypted = Buffer.concat([cipher.update(JSON.stringify({...credentials,received_at:Date.now()}),'utf8'),cipher.final()]);
+    await client.send(new PutObjectCommand({Bucket:bucket,Key:root+'oauth/tiktok.json',Body:JSON.stringify({iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:encrypted.toString('base64')}),ContentType:'application/json'}));
+    return send(200,{ok:true});
+  }
+}
 if(op==='logout'){sessions.delete(token);return send(200,{ok:true})}
 if(op==='state'&&req.method==='GET'){const [keys,media]=await Promise.all([list('posts/'),list('videos/')]);const posts=await Promise.all(keys.map(async o=>JSON.parse(await (await client.send(new GetObjectCommand({Bucket:bucket,Key:o.Key}))).Body.transformToString())));const videos=media.map(o=>{const base=o.Key.slice((root+'videos/').length);return {id:base.slice(0,36),name:base.slice(37),size_bytes:o.Size}});return send(200,{posts:posts.sort((a,b)=>a.publish_date.localeCompare(b.publish_date)),videos})}
 if(op==='posts'&&req.method==='POST'){const row=JSON.parse(await body(req,150000));if(!row.title?.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(row.publish_date)||!/^\d{2}:\d{2}/.test(row.publish_time)||!['draft','approved'].includes(row.status))return send(400,{error:'Revise os campos do roteiro.'});if(row.status==='approved'&&(!row.caption?.trim()||!row.video_id))return send(400,{error:'Escolha vídeo e legenda.'});const id=row.id||randomUUID();if(!/^[a-f0-9-]{36}$/.test(id))return send(400,{error:'ID inválido'});const key=root+'posts/'+id+'.json';let createdAt=new Date().toISOString();let condition={IfNoneMatch:'*'};if(row.id){const prev=await client.send(new GetObjectCommand({Bucket:bucket,Key:key}));const old=JSON.parse(await prev.Body.transformToString());createdAt=old.created_at||prev.LastModified.toISOString();if(row.updated_at!==old.updated_at)return send(409,{error:'Roteiro atualizado em outra sessão.'});condition={IfMatch:prev.ETag}}
