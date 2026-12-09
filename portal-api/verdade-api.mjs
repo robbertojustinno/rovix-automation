@@ -1,5 +1,5 @@
 import {randomBytes,randomUUID,timingSafeEqual,createHash} from 'node:crypto';
-import {S3Client,GetObjectCommand,PutObjectCommand,ListObjectsV2Command} from '@aws-sdk/client-s3';
+import {S3Client,GetObjectCommand,PutObjectCommand,DeleteObjectCommand,ListObjectsV2Command} from '@aws-sdk/client-s3';
 import {getSignedUrl} from '@aws-sdk/s3-request-presigner';
 const bucket=process.env.R2_BUCKET||'rovix-drive';
 const root='verdade-ativa/v1/';
@@ -7,6 +7,45 @@ const client=new S3Client({region:'auto',endpoint:process.env.R2_ENDPOINT,creden
 const sessions=new Map(),attempts=new Map();
 const timer=setInterval(()=>{for(const m of [sessions,attempts])for(const [k,v] of m)if(v.until<Date.now())m.delete(k)},60000);timer.unref();
 async function list(prefix){let token,items=[];do{const page=await client.send(new ListObjectsV2Command({Bucket:bucket,Prefix:root+prefix,ContinuationToken:token}));items.push(...(page.Contents||[]));token=page.NextContinuationToken}while(token);return items}
+const day = 24 * 60 * 60 * 1000;
+let cleaning = false;
+async function cleanup() {
+  if (cleaning) return;
+  cleaning = true;
+  const removed = { videos: 0, drafts: 0 };
+  try {
+    const cutoff = Date.now() - day;
+    for (const prefix of ['videos/', 'posts/']) {
+      for (const item of await list(prefix)) {
+        try {
+          let etag = item.ETag;
+          let created = Number(item.LastModified);
+          if (prefix === 'posts/') {
+            const current = await client.send(new GetObjectCommand({Bucket: bucket, Key: item.Key}));
+            const post = JSON.parse(await current.Body.transformToString());
+            if (post.status !== 'draft') continue;
+            created = post.created_at ? Date.parse(post.created_at) : Number(current.LastModified);
+            etag = current.ETag;
+          }
+          if (!Number.isFinite(created) || created > cutoff || !etag) continue;
+          await client.send(new DeleteObjectCommand({Bucket: bucket, Key: item.Key, IfMatch: etag}));
+          removed[prefix === 'posts/' ? 'drafts' : 'videos']++;
+        } catch (error) {
+          if (![404,412].includes(error.$metadata?.httpStatusCode)) console.error('verdade-retention item', error.name);
+        }
+      }
+    }
+    console.info('verdade-retention completed', JSON.stringify(removed));
+  } catch (error) {
+    console.error('verdade-retention failed', error.name);
+  } finally {
+    cleaning = false;
+  }
+}
+if (process.env.VERDADE_ADMIN_PASSWORD && process.env.R2_ENDPOINT) {
+  void cleanup();
+  setInterval(cleanup, 5 * 60 * 1000).unref();
+}
 async function body(req,max){let chunks=[],n=0;for await(const c of req){n+=c.length;if(n>max)throw Error('Tamanho excedido');chunks.push(c)}return Buffer.concat(chunks)}
 const digest=s=>createHash('sha256').update(s).digest();
 export async function verdade(req,res){
@@ -28,8 +67,8 @@ attempts.delete(ip);const token=randomBytes(32).toString('hex');sessions.set(tok
 const token=(req.headers.authorization||'').replace(/^Bearer /,'');if(!(sessions.get(token)?.until>Date.now()))return send(401,{error:'Entre novamente.'});
 if(op==='logout'){sessions.delete(token);return send(200,{ok:true})}
 if(op==='state'&&req.method==='GET'){const [keys,media]=await Promise.all([list('posts/'),list('videos/')]);const posts=await Promise.all(keys.map(async o=>JSON.parse(await (await client.send(new GetObjectCommand({Bucket:bucket,Key:o.Key}))).Body.transformToString())));const videos=media.map(o=>{const base=o.Key.slice((root+'videos/').length);return {id:base.slice(0,36),name:base.slice(37),size_bytes:o.Size}});return send(200,{posts:posts.sort((a,b)=>a.publish_date.localeCompare(b.publish_date)),videos})}
-if(op==='posts'&&req.method==='POST'){const row=JSON.parse(await body(req,150000));if(!row.title?.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(row.publish_date)||!/^\d{2}:\d{2}/.test(row.publish_time)||!['draft','approved'].includes(row.status))return send(400,{error:'Revise os campos do roteiro.'});if(row.status==='approved'&&(!row.caption?.trim()||!row.video_id))return send(400,{error:'Escolha vídeo e legenda.'});const id=row.id||randomUUID();if(!/^[a-f0-9-]{36}$/.test(id))return send(400,{error:'ID inválido'});const key=root+'posts/'+id+'.json';let condition={IfNoneMatch:'*'};if(row.id){const prev=await client.send(new GetObjectCommand({Bucket:bucket,Key:key}));const old=JSON.parse(await prev.Body.transformToString());if(row.updated_at!==old.updated_at)return send(409,{error:'Roteiro atualizado em outra sessão.'});condition={IfMatch:prev.ETag}}
-await client.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:JSON.stringify({...row,id,updated_at:new Date().toISOString()}),...condition}));return send(200,{id})}
+if(op==='posts'&&req.method==='POST'){const row=JSON.parse(await body(req,150000));if(!row.title?.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(row.publish_date)||!/^\d{2}:\d{2}/.test(row.publish_time)||!['draft','approved'].includes(row.status))return send(400,{error:'Revise os campos do roteiro.'});if(row.status==='approved'&&(!row.caption?.trim()||!row.video_id))return send(400,{error:'Escolha vídeo e legenda.'});const id=row.id||randomUUID();if(!/^[a-f0-9-]{36}$/.test(id))return send(400,{error:'ID inválido'});const key=root+'posts/'+id+'.json';let createdAt=new Date().toISOString();let condition={IfNoneMatch:'*'};if(row.id){const prev=await client.send(new GetObjectCommand({Bucket:bucket,Key:key}));const old=JSON.parse(await prev.Body.transformToString());createdAt=old.created_at||prev.LastModified.toISOString();if(row.updated_at!==old.updated_at)return send(409,{error:'Roteiro atualizado em outra sessão.'});condition={IfMatch:prev.ETag}}
+await client.send(new PutObjectCommand({Bucket:bucket,Key:key,Body:JSON.stringify({...row,id,created_at:createdAt,updated_at:new Date().toISOString()}),...condition}));return send(200,{id})}
 if(op==='upload'&&req.method==='POST'){const name=(url.searchParams.get('name')||'video').replace(/[^\p{L}\p{N}._ -]/gu,'_').slice(0,140);const type=req.headers['content-type'];if(!['video/mp4','video/webm','video/quicktime'].includes(type))return send(415,{error:'Formato inválido'});const bytes=await body(req,50*1024*1024);await client.send(new PutObjectCommand({Bucket:bucket,Key:root+'videos/'+randomUUID()+'-'+name,Body:bytes,ContentType:type}));return send(200,{ok:true})}
 if(op==='preview'&&req.method==='GET'){const id=url.searchParams.get('id');if(!/^[a-f0-9-]{36}$/.test(id))return send(400,{});const [obj]=await list('videos/'+id+'-');if(!obj)return send(404,{});return send(200,{signedUrl:await getSignedUrl(client,new GetObjectCommand({Bucket:bucket,Key:obj.Key,...(url.searchParams.get('download')==='1'?{ResponseContentDisposition:"attachment; filename*=UTF-8''"+encodeURIComponent(obj.Key.slice((root+'videos/').length+37))}:{})}),{expiresIn:600})})}
 return send(404,{error:'Rota inexistente'})
