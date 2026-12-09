@@ -83,7 +83,13 @@ if (op.startsWith('tiktok/') && req.method === 'POST') {
     delete session.oauth;
     const response = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {method:'POST',body:new URLSearchParams({client_key:key,client_secret:secret,grant_type:'authorization_code',code,redirect_uri:redirect}),signal:AbortSignal.timeout(15000)});
     const credentials = await response.json();
-    if (!response.ok || !credentials.access_token || !credentials.open_id) return send(400,{error:'O TikTok recusou a autorização.'});
+    if (!response.ok || !credentials.access_token || !credentials.open_id) {
+      const known = ['invalid_client','invalid_grant','invalid_request','invalid_scope','unauthorized_client','access_denied','server_error','temporarily_unavailable'];
+      const reason = known.includes(credentials.error) ? credentials.error : 'resposta_inesperada';
+      const reference = typeof credentials.log_id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(credentials.log_id) ? credentials.log_id : '';
+      console.warn('verdade-tiktok token', response.status, reason, reference);
+      return send(400,{error:'Falha ao concluir a conexão com o TikTok (' + reason + ').' + (reference ? ' Referência: ' + reference : '')});
+    }
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm',digest(secret),iv);
     const encrypted = Buffer.concat([cipher.update(JSON.stringify({...credentials,received_at:Date.now()}),'utf8'),cipher.final()]);
