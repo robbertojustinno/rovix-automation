@@ -1,0 +1,17 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="referrer" content="no-referrer"><title>Autorização TikTok | ROVIX</title><main><h1>Conexão com o TikTok</h1><p id="status">Verificando autorização…</p><a href="index.html">Voltar ao painel</a></main><script>
+(async()=>{
+  const params=new URLSearchParams(location.search);
+  history.replaceState(null,'',location.pathname);
+  const status=document.getElementById('status');
+  const token=sessionStorage.getItem('verdade-ativa.session');
+  if(params.has('error')||!token||!params.get('code')||!params.get('state')){
+    status.textContent='Para autorizar a conta, abra Conexão no painel da ROVIX e clique em Conectar conta TikTok.';
+    return;
+  }
+  try {
+    const response=await fetch('https://orpheus-social-agent.onrender.com/verdade-api/tiktok/finish',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify({code:params.get('code'),state:params.get('state')})});
+    const data=await response.json();
+    status.textContent=response.ok&&data.ok?'Conta TikTok autorizada.':data.error||'Falha ao confirmar a autorização.';
+  } catch {status.textContent='Não foi possível confirmar a conexão. Volte ao painel e tente novamente.'}
+})();
+</script></html>
