@@ -67,7 +67,7 @@ attempts.delete(ip);const token=randomBytes(32).toString('hex');sessions.set(tok
 const token=(req.headers.authorization||'').replace(/^Bearer /,'');if(!(sessions.get(token)?.until>Date.now()))return send(401,{error:'Entre novamente.'});
 if (op.startsWith('tiktok/') && req.method === 'POST') {
   const key = process.env.VERDADE_TIKTOK_CLIENT_KEY;
-  const secret = process.env.VERDADE_TIKTOK_CLIENT_SECRET;
+  const secret = process.env.VERDADE_TIKTOK_CLIENT_SECRET?.trim();
   if (!key || !secret) return send(503, {error:'Configure as credenciais do aplicativo TikTok no Render.'});
   const redirect = 'https://rovixautomation.com.br/verdade-ativa/tiktok-retorno.html';
   const session = sessions.get(token);
@@ -81,14 +81,17 @@ if (op.startsWith('tiktok/') && req.method === 'POST') {
     const {code,state} = JSON.parse(await body(req,8192));
     if (!session.oauth || session.oauth.until <= Date.now() || session.oauth.state !== state || typeof code !== 'string' || !code) return send(400,{error:'Autorização inválida ou expirada. Inicie novamente pelo painel.'});
     delete session.oauth;
-    const response = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {method:'POST',body:new URLSearchParams({client_key:key,client_secret:secret,grant_type:'authorization_code',code,redirect_uri:redirect}),signal:AbortSignal.timeout(15000)});
+    const response = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {method:'POST',headers:{'Content-Type':'application/x-www-form-urlencoded','Accept':'application/json'},body:new URLSearchParams({client_key:key,client_secret:secret,grant_type:'authorization_code',code,redirect_uri:redirect}),signal:AbortSignal.timeout(15000)});
     const credentials = await response.json();
     if (!response.ok || !credentials.access_token || !credentials.open_id) {
       const known = ['invalid_client','invalid_grant','invalid_request','invalid_scope','unauthorized_client','access_denied','server_error','temporarily_unavailable'];
       const reason = known.includes(credentials.error) ? credentials.error : 'resposta_inesperada';
       const reference = typeof credentials.log_id === 'string' && /^[a-zA-Z0-9_-]{1,80}$/.test(credentials.log_id) ? credentials.log_id : '';
-      console.warn('verdade-tiktok token', response.status, reason, reference);
-      return send(400,{error:'Falha ao concluir a conexão com o TikTok (' + reason + ').' + (reference ? ' Referência: ' + reference : '')});
+      const description = String(credentials.error_description || '').toLowerCase();
+      const fields = ['client_secret','client_key','redirect_uri','content-type','grant_type','code_verifier','authorization code','code challenge'];
+      const field = fields.find(name => description.includes(name));
+      console.warn('verdade-tiktok token', response.status, reason, field || 'sem campo indicado', reference);
+      return send(400,{error:'Falha ao concluir a conexão com o TikTok (' + reason + (field ? ', campo: ' + field : '') + ').' + (reference ? ' Referência: ' + reference : '')});
     }
     const iv = randomBytes(12);
     const cipher = createCipheriv('aes-256-gcm',digest(secret),iv);
