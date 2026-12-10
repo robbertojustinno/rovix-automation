@@ -13,22 +13,123 @@ const checked=({data,error})=>{if(error)throw error;return data};
 const notify=text=>{$('msg').hidden=!text;$('msg').textContent=text};
 const action=fn=>async ev=>{ev?.preventDefault();const btn=ev?.submitter||ev?.currentTarget;if(btn?.tagName==='BUTTON')btn.disabled=true;try{await fn(ev)}catch(e){notify(e.message);$('error').textContent=e.message}finally{if(btn)btn.disabled=false}};
 async function refresh(){const state=await api('state');posts=state.posts;videos=state.videos}
-function list(items){return items.map(p=>'<article class="card"><button data-id="'+esc(p.id)+'">'+esc(p.title)+'</button><p>'+esc(p.publish_date)+' · '+esc(p.publish_time.slice(0,5))+' · '+esc(({draft:'Rascunho',approved:'Aprovado',published:'Publicado'})[p.status]||p.status)+'</p></article>').join('')||'<p>Nenhum conteúdo nesta lista.</p>'}
-function show(tab){view=tab;editing=null;notify('');$('title').textContent=tab;$('nav').innerHTML=tabs.map(t=>'<button class="'+(tab===t?'on':'')+'" data-tab="'+t+'">'+t+'</button>').join('');
+const icons = ['▦','◈','▷','＋','✓','▤','▣','⚡','◇','↗'];
+const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
+const formatDay = day => new Date(day+'T12:00:00Z').toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'});
+const states = {draft:'Rascunho',approved:'Aprovado',published:'Publicado'};
+const hasVideo = post => videos.some(video => video.id === post.video_id);
+
+function list(items) {
+  return items.map(post => `<article class="content-row">
+    <div><button class="text-button" data-id="${esc(post.id)}">${esc(post.title)}</button>
+    <p>${esc(formatDay(post.publish_date))} · ${esc(post.publish_time.slice(0,5))}</p></div>
+    <span class="pill status-${esc(post.status)}">${esc(states[post.status] || post.status)}</span>
+  </article>`).join('') || '<p class="muted">Nenhum conteúdo nesta lista.</p>';
+}
+
+function taskRows(limit = Infinity) {
+  const tasks = [];
+  for (const post of posts) {
+    if (!['draft','approved'].includes(post.status)) continue;
+    if (!hasVideo(post)) tasks.push([post,'Vincular vídeo']);
+    else if (post.status === 'draft') tasks.push([post,'Revisar e aprovar']);
+  }
+  return tasks.slice(0,limit).map(([post,task])=>`<article class="content-row">
+    <div><strong>${esc(task)}</strong><p>${esc(post.title)} · ${esc(formatDay(post.publish_date))}</p></div>
+    <button class="secondary" data-id="${esc(post.id)}">Abrir</button>
+  </article>`).join('') || '<p class="muted">Tudo em dia na fila de revisão.</p>';
+}
+
+const topics = {
+  0:['Descanso para a alma','Mateus 11:28'],
+  1:['Coragem para começar','Josué 1:9'],
+  2:['Sabedoria para decidir','Tiago 1:5'],
+  3:['Paz em meio à ansiedade','Filipenses 4:6–7'],
+  4:['Esperança na espera','Romanos 12:12'],
+  5:['Gratidão no cotidiano','1 Tessalonicenses 5:18'],
+  6:['Amor na prática','1 Coríntios 13:4–7']
+};
+
+async function prepareWeek() {
+  await refresh();
+  const firstDay = new Date(today()+'T12:00:00Z');
+  const plannedDates = new Set(posts.map(post => post.publish_date));
+  let created = 0;
+  try {
+    for (let offset = 0; offset < 7; offset++) {
+      const day = new Date(firstDay);
+      day.setUTCDate(firstDay.getUTCDate()+offset);
+      const publish_date = day.toISOString().slice(0,10);
+      if (plannedDates.has(publish_date)) continue;
+      const [title,bible_reference] = topics[day.getUTCDay()];
+      const result = await api('posts',{method:'POST',body:JSON.stringify({title,bible_reference,publish_date,publish_time:'19:00',weekly_seed:true,
+        status:'draft',video_id:null,script:'Abra com uma pergunta sobre o tema. Apresente a referência bíblica e convide o público a refletir.',
+        reflection:'Conte uma situação do cotidiano em que essa palavra pode orientar uma decisão.',
+        prayer:'Escreva uma oração breve com base na reflexão.',caption:''})});
+      if (!result.skipped) created++;
+    }
+  } catch (error) {
+    await refresh();
+    show('Automação');
+    throw Error(`${created} pauta(s) criada(s). ${error.message}`);
+  }
+  await refresh();
+  show('Automação');
+  notify(created ? `${created} pauta(s) salva(s) como rascunho.` : 'Os próximos sete dias já têm pautas.');
+}
+function show(tab){view=tab;editing=null;notify('');$('title').textContent=tab;$('nav').innerHTML=tabs.map((t,i)=>'<button class="'+(tab===t?'on':'')+'" '+(tab===t?'aria-current="page"':'')+' data-tab="'+t+'"><span aria-hidden="true">'+icons[i]+'</span>'+t+'</button>').join('');
 if(tab==='Estratégia de conteúdo'){$('app').innerHTML='<h2>Pautas do canal</h2>'+posts.map(p=>'<article class="card"><button data-id="'+esc(p.id)+'">'+esc(p.title)+'</button><p>'+esc(p.bible_reference)+'</p><p>'+esc(p.reflection)+'</p></article>').join('');return}
 if(tab==='Prévias manuais'){$('app').innerHTML=posts.filter(p=>p.video_id).map(p=>'<article class="card"><h2>'+esc(p.title)+'</h2><p>'+esc(p.caption)+'</p><button data-preview="'+esc(p.video_id)+'">Reproduzir vídeo</button> <button data-tiktok-draft="'+esc(p.video_id)+'">Enviar rascunho ao TikTok</button> <button data-copy="'+esc(p.id)+'">Copiar legenda</button> <button data-download="'+esc(p.video_id)+'">Baixar vídeo</button> <a href="https://www.tiktok.com/tiktokstudio/upload" target="_blank" rel="noopener">Abrir TikTok Studio</a></article>').join('')||'<p>Vincule um vídeo ao roteiro para conferir a prévia com a legenda.</p>';$('app').insertAdjacentHTML('beforeend','<div id="player"></div>');return}
 if(tab==='Políticas'){$('app').innerHTML='<article class="card"><h2>Regras de aprovação</h2><p>Escolha um vídeo e revise a legenda antes de aprovar. Salvar como rascunho retira a aprovação. As datas do calendário seguem o horário de Brasília.</p></article>';return}
-if(tab==='Automação'){$('app').innerHTML='<article class="card"><h2>Publicação automática pendente</h2><p>O painel guarda os horários planejados. O envio pelo TikTok Studio é manual.</p><button data-tab="Conexão">Ver conexão</button></article>';$('app').querySelector('button').onclick=()=>show('Conexão');return}
+if (tab === 'Automação') {
+  $('app').innerHTML = `<section class="panel workflow">
+    <div><h2>Preparar a semana</h2><p>Cria pautas para os próximos sete dias a partir de hoje, às 19h de Brasília. Preenche os dias livres no calendário.</p></div>
+    <button id="prepareWeek" class="primary">Gerar rascunhos</button>
+  </section>
+  <section class="panel"><h2>Pendências de produção</h2>${taskRows()}</section>
+  <section class="panel"><h2>Envio ao TikTok</h2><p>Envie o vídeo pelas prévias e finalize a publicação pelo aplicativo do TikTok.</p><p class="muted">A ROVIX remove vídeos e rascunhos após 24 horas. Revise e aprove as pautas que deseja manter.</p><button class="secondary" data-tab="Prévias manuais">Abrir prévias</button></section>`;
+  $('prepareWeek').onclick = action(prepareWeek);
+  return;
+}
 if(tab==='Criar post')return editor(null);
 if(tab==='Conexão'){$('app').innerHTML='<div class="card"><h2>TikTok · @VerdadeAtiva</h2><button id="connectTikTok">Conectar conta TikTok</button><p>Confira o perfil na tela de autorização. Para publicar manualmente, use o TikTok Studio.</p><a target="_blank" rel="noopener" href="https://www.tiktok.com/tiktokstudio/upload">Abrir TikTok Studio</a></div>';$('connectTikTok').onclick=action(async()=>{const {url}=await api('tiktok/start',{method:'POST'});location.assign(url)});return}
 if(tab==='Biblioteca'){$('app').innerHTML='<form class="card" id="upload"><label>Enviar vídeo (até 50 MB)<input id="videoFile" type="file" accept="video/mp4,video/webm,video/quicktime" required></label><button>Enviar para a biblioteca</button></form>'+videos.map(v=>'<article class="card"><button data-preview="'+esc(v.id)+'">'+esc(v.name)+'</button></article>').join('')+'<div id="player"></div>';$('upload').onsubmit=action(upload);return}
-if(tab==='Calendário'){$('app').innerHTML='<label>Mês<input id="month" type="month"></label><div id="days"></div>';$('month').value=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'}).slice(0,7);const render=()=>$('days').innerHTML=list(posts.filter(p=>p.publish_date.startsWith($('month').value)));$('month').onchange=render;render();return}
-$('app').innerHTML=(tab==='Visão geral'?'<div class="grid">'+[['Rascunhos',posts.filter(p=>p.status==='draft').length],['Aprovados',posts.filter(p=>p.status==='approved').length],['Vídeos',videos.length]].map(([label,n])=>'<div class="card"><b>'+label+'</b><div class="n">'+n+'</div></div>').join('')+'</div>':'')+list(tab==='Aprovações'?posts.filter(p=>['approved','draft'].includes(p.status)):posts)}
+if (tab === 'Calendário') {
+  $('app').innerHTML = '<section class="panel"><label>Mês<input id="month" type="month"></label><div id="days"></div></section>';
+  $('month').value = today().slice(0,7);
+  const render = () => {
+    const month = $('month').value;
+    if (!month) { $('days').textContent = 'Selecione um mês.'; return; }
+    const first = new Date(month+'-01T12:00:00Z');
+    const days = new Date(Date.UTC(first.getUTCFullYear(),first.getUTCMonth()+1,0)).getUTCDate();
+    const calendar = Array.from({length:days},(_,i)=>{
+      const key = month+'-'+String(i+1).padStart(2,'0');
+      return `<div class="calendar-day ${key===today()?'is-today':''}"><strong>${i+1}</strong>${posts.filter(post=>post.publish_date===key).map(post=>`<button data-id="${esc(post.id)}" title="${esc(post.title)}">${esc(post.title)}</button>`).join('')}</div>`;
+    });
+    $('days').innerHTML = '<div class="calendar">'+['Dom','Seg','Ter','Qua','Qui','Sex','Sáb'].map(day=>'<div class="weekday">'+day+'</div>').join('')+'<div></div>'.repeat(first.getUTCDay())+calendar.join('')+'</div>';
+  };
+  $('month').onchange = render;
+  render();
+  return;
+}
+if (tab === 'Visão geral') {
+  const upcoming = posts.filter(post=>post.publish_date>=today()).sort((a,b)=>(a.publish_date+a.publish_time).localeCompare(b.publish_date+b.publish_time));
+  const counts = [['Rascunhos',posts.filter(p=>p.status==='draft').length],['Aprovados',posts.filter(p=>p.status==='approved').length],['Vídeos na biblioteca',videos.length]];
+  $('app').innerHTML = `<div class="metrics">${counts.map(([label,count])=>`<article class="card"><span class="muted">${label}</span><div class="n">${count}</div></article>`).join('')}</div>
+   <div class="dashboard-grid"><section class="panel"><div class="row"><h2>Próximas pautas</h2><button class="secondary" data-tab="Calendário">Calendário</button></div>${list(upcoming.slice(0,5))}</section>
+   <section class="panel"><div class="row"><h2>Pendências</h2><button class="secondary" data-tab="Automação">Ver tarefas</button></div>${taskRows(5)}</section></div>`;
+  return;
+}
+$('app').innerHTML = '<section class="panel">'+list(posts.filter(p=>['approved','draft'].includes(p.status)))+'</section>';
+}
 async function upload(){let f=$('videoFile').files[0];if(!f||f.size>50*1024*1024)throw Error('Selecione um vídeo de até 50 MB.');await api('upload?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':f.type},body:f});await refresh();show('Biblioteca');notify('Vídeo salvo.')}
-function editor(p){editing=p;$('title').textContent=p?'Revisar publicação':'Criar post';const fields=[['title','Título'],['bible_reference','Referência bíblica'],['script','Roteiro'],['reflection','Reflexão'],['prayer','Oração'],['caption','Legenda']];$('app').innerHTML='<form id="edit" class="card">'+fields.map(([k,l])=>'<label>'+l+'<textarea name="'+k+'" '+(k==='title'?'required':'')+'>'+esc(p?.[k])+'</textarea></label>').join('')+'<label>Vídeo<select name="video_id"><option value="">Selecionar depois</option>'+videos.map(v=>'<option value="'+esc(v.id)+'" '+(v.id===p?.video_id?'selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label><label>Data<input name="publish_date" type="date" required value="'+esc(p?.publish_date||'')+'"></label><label>Horário de Brasília<input name="publish_time" type="time" required value="'+esc(p?.publish_time?.slice(0,5)||'19:00')+'"></label><button>Salvar rascunho</button> <button value="approve">Salvar e aprovar</button></form>';if(p&&!['draft','approved'].includes(p.status)){for(const el of $('edit').elements)el.disabled=true;return}
+function editor(p){editing=p;$('title').textContent=p?'Revisar publicação':'Criar post';const fields=[['title','Título'],['bible_reference','Referência bíblica'],['script','Roteiro'],['reflection','Reflexão'],['prayer','Oração'],['caption','Legenda']];$('app').innerHTML='<form id="edit" class="card">'+fields.map(([k,l])=>'<label>'+l+'<textarea name="'+k+'" '+(k==='title'?'required':'')+'>'+esc(p?.[k])+'</textarea></label>').join('')+'<label>Vídeo<select name="video_id"><option value="">Selecionar depois</option>'+videos.map(v=>'<option value="'+esc(v.id)+'" '+(v.id===p?.video_id?'selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label><label>Data<input name="publish_date" type="date" required value="'+esc(p?.publish_date||today())+'"></label><label>Horário de Brasília<input name="publish_time" type="time" required value="'+esc(p?.publish_time?.slice(0,5)||'19:00')+'"></label><button>Salvar rascunho</button> <button value="approve">Salvar e aprovar</button></form>';if(p&&!['draft','approved'].includes(p.status)){for(const el of $('edit').elements)el.disabled=true;return}
 $('edit').onsubmit=action(async ev=>{const row=Object.fromEntries(new FormData($('edit')));row.video_id ||= null;const approved=ev.submitter?.value==='approve';if(approved&&(!row.video_id||!row.caption.trim()))throw Error('Selecione o vídeo e revise a legenda antes de aprovar.');row.status=approved?'approved':'draft';row.approved_at=approved?new Date().toISOString():null;if(p){row.id=p.id;row.updated_at=p.updated_at}await api('posts',{method:'POST',body:JSON.stringify(row)});await refresh();show('Aprovações');notify('Conteúdo salvo.')})}
-$('nav').onclick=e=>{if(e.target.dataset.tab)show(e.target.dataset.tab)};
+$('nav').onclick=e=>{const tab=e.target.closest('[data-tab]')?.dataset.tab;if(tab)show(tab)};
+$('newPost').onclick=()=>show('Criar post');
 $('app').addEventListener('click',async e=>{try{
+ const tab=e.target.closest('[data-tab]')?.dataset.tab;
+ if(tab){show(tab);return}
  if (e.target.dataset.tiktokDraft) {
    const button = e.target;
    if (button.disabled) return;
