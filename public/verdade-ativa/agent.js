@@ -130,7 +130,7 @@ if (tab === 'Automação') {
 }
 if(tab==='Criar post')return editor(null);
 if(tab==='Conexão'){$('app').innerHTML='<div class="card"><h2>TikTok · @VerdadeAtiva</h2><button id="connectTikTok">Conectar conta TikTok</button><p>Confira o perfil na tela de autorização. Para publicar manualmente, use o TikTok Studio.</p><a target="_blank" rel="noopener" href="https://www.tiktok.com/tiktokstudio/upload">Abrir TikTok Studio</a></div>';$('connectTikTok').onclick=action(async()=>{const {url}=await api('tiktok/start',{method:'POST'});location.assign(url)});return}
-if(tab==='Biblioteca'){$('app').innerHTML='<form class="card" id="upload"><label>Enviar vídeo (até 50 MB)<input id="videoFile" type="file" accept="video/mp4,video/webm,video/quicktime" required></label><button>Enviar para a biblioteca</button></form>'+videos.map(v=>'<article class="card"><button data-preview="'+esc(v.id)+'">'+esc(v.name)+'</button></article>').join('')+'<div id="player"></div>';$('upload').onsubmit=action(upload);return}
+if(tab==='Biblioteca'){$('app').innerHTML='<form class="card" id="upload"><label>Enviar vídeo (até 50 MB)<input id="videoFile" type="file" accept="video/mp4,video/webm,video/quicktime" required></label><button>Enviar para a biblioteca</button></form>'+videos.map(v=>'<article class="card"><button data-preview="'+esc(v.id)+'">'+esc(v.name)+'</button> <button class="danger" data-delete-video="'+esc(v.id)+'">Apagar vídeo</button></article>').join('')+'<div id="player"></div>';$('upload').onsubmit=action(upload);return}
 if (tab === 'Calendário') {
   $('app').innerHTML = '<section class="panel"><label>Mês<input id="month" type="month"></label><div id="days"></div></section>';
   $('month').value = today().slice(0,7);
@@ -192,11 +192,27 @@ async function selectPreview(post) {
   }
 }
 async function upload(){let f=$('videoFile').files[0];if(!f||f.size>50*1024*1024)throw Error('Selecione um vídeo de até 50 MB.');await api('upload?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':f.type},body:f});await refresh();show('Biblioteca');notify('Vídeo salvo.')}
-function editor(p){editing=p;$('title').textContent=p?'Revisar publicação':'Criar post';const fields=[['title','Título'],['bible_reference','Referência bíblica'],['script','Roteiro'],['reflection','Reflexão'],['prayer','Oração'],['caption','Legenda']];$('app').innerHTML='<form id="edit" class="card">'+fields.map(([k,l])=>'<label>'+l+'<textarea name="'+k+'" '+(k==='title'?'required':'')+'>'+esc(p?.[k])+'</textarea></label>').join('')+'<label>Vídeo<select name="video_id"><option value="">Selecionar depois</option>'+videos.map(v=>'<option value="'+esc(v.id)+'" '+(v.id===p?.video_id?'selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label><label>Data<input name="publish_date" type="date" required value="'+esc(p?.publish_date||today())+'"></label><label>Horário de Brasília<input name="publish_time" type="time" required value="'+esc(p?.publish_time?.slice(0,5)||'19:00')+'"></label><button>Salvar rascunho</button> <button value="approve">Salvar e aprovar</button></form>';if(p&&!['draft','approved'].includes(p.status)){for(const el of $('edit').elements)el.disabled=true;return}
+function editor(p){editing=p;$('title').textContent=p?'Revisar publicação':'Criar post';const fields=[['title','Título'],['bible_reference','Referência bíblica'],['script','Roteiro'],['reflection','Reflexão'],['prayer','Oração'],['caption','Legenda']];$('app').innerHTML='<form id="edit" class="card">'+fields.map(([k,l])=>'<label>'+l+'<textarea name="'+k+'" '+(k==='title'?'required':'')+'>'+esc(p?.[k])+'</textarea></label>').join('')+'<label>Vídeo<select name="video_id"><option value="">Selecionar depois</option>'+videos.map(v=>'<option value="'+esc(v.id)+'" '+(v.id===p?.video_id?'selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label><label>Data<input name="publish_date" type="date" required value="'+esc(p?.publish_date||today())+'"></label><label>Horário de Brasília<input name="publish_time" type="time" required value="'+esc(p?.publish_time?.slice(0,5)||'19:00')+'"></label><button>Salvar rascunho</button> <button value="approve">Salvar e aprovar</button>'+ (p ? ' <button type="button" class="danger" data-delete-post="'+esc(p.id)+'">Apagar post</button>' : '') +'</form>';if(p&&!['draft','approved'].includes(p.status)){for(const el of $('edit').elements)if(!el.dataset.deletePost)el.disabled=true;return}
 $('edit').onsubmit=action(async ev=>{const row=Object.fromEntries(new FormData($('edit')));row.video_id ||= null;const approved=ev.submitter?.value==='approve';if(approved&&(!row.video_id||!row.caption.trim()))throw Error('Selecione o vídeo e revise a legenda antes de aprovar.');row.status=approved?'approved':'draft';row.approved_at=approved?new Date().toISOString():null;if(p){row.id=p.id;row.updated_at=p.updated_at}await api('posts',{method:'POST',body:JSON.stringify(row)});await refresh();show('Aprovações');notify('Conteúdo salvo.')})}
 $('nav').onclick=e=>{const tab=e.target.closest('[data-tab]')?.dataset.tab;if(tab)show(tab)};
 $('newPost').onclick=()=>show('Criar post');
 $('app').addEventListener('click',async e=>{try{
+ const deleteButton=e.target.closest('[data-delete-post],[data-delete-video]');
+ if(deleteButton){
+   if(deleteButton.disabled) return;
+   const post=posts.find(item=>item.id===deleteButton.dataset.deletePost);
+   const video=videos.find(item=>item.id===deleteButton.dataset.deleteVideo);
+   if(!post&&!video) return;
+   if(!window.confirm('Apagar "'+(post?.title || video?.name)+'" da ROVIX?')) return;
+   deleteButton.disabled=true;
+   try {
+     await api(post?'posts/delete':'videos/delete',{method:'POST',body:JSON.stringify(post?{id:post.id,updated_at:post.updated_at}:{id:video.id})});
+     await refresh();
+     show(post?'Aprovações':'Biblioteca');
+     notify(post?'Post apagado da ROVIX.':'Vídeo apagado da biblioteca.');
+   } finally {deleteButton.disabled=false}
+   return;
+ }
  const selected = e.target.closest('[data-select-preview]')?.dataset.selectPreview;
  if(selected){const post=posts.find(item=>item.id===selected);if(post)await selectPreview(post);return}
  if (e.target.closest('[data-buffer-refresh]')) {
