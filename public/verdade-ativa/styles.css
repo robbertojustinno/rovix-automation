@@ -173,3 +173,5 @@ header{border-bottom-color:#253950}
 .preview-choice span{font-size:12px;color:var(--m)}
 @media(max-width:1180px){.preview-layout{grid-template-columns:1fr}.preview-selector{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:8px}.preview-selector h2{grid-column:1/-1}}
 @media(max-width:620px){.preview-workspace{grid-template-columns:1fr;padding:12px;gap:12px}.preview-stage{min-height:260px}.preview-stage video{min-height:260px;max-height:55vh}.preview-selector{grid-template-columns:1fr}}
+
+#app button.danger{background:#371d2a;color:#ffc2cd;border-color:#744152}
