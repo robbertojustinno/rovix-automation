@@ -8,11 +8,16 @@ async function api(path,options={}){
  const result=await response.json();if(!response.ok)throw Error(result.error||'Falha de conexão');return result;
 }
 const tabs=['Visão geral','Estratégia de conteúdo','Prévias manuais','Criar post','Aprovações','Calendário','Biblioteca','Automação','Políticas','Conexão'];
-let posts=[],videos=[],user,view,editing;
+let posts=[],videos=[],user,view,editing,bufferOverview;
 const checked=({data,error})=>{if(error)throw error;return data};
 const notify=text=>{$('msg').hidden=!text;$('msg').textContent=text};
 const action=fn=>async ev=>{ev?.preventDefault();const btn=ev?.submitter||ev?.currentTarget;if(btn?.tagName==='BUTTON')btn.disabled=true;try{await fn(ev)}catch(e){notify(e.message);$('error').textContent=e.message}finally{if(btn)btn.disabled=false}};
-async function refresh(){const state=await api('state');posts=state.posts;videos=state.videos}
+async function refresh(){
+  const [state,overview] = await Promise.all([api('state'),api('buffer/overview').catch(()=>null)]);
+  posts=state.posts;
+  videos=state.videos;
+  bufferOverview=overview;
+}
 const icons = ['▦','◈','▷','＋','✓','▤','▣','⚡','◇','↗'];
 const today = () => new Intl.DateTimeFormat('sv-SE',{timeZone:'America/Sao_Paulo'}).format(new Date());
 const formatDay = day => new Date(day+'T12:00:00Z').toLocaleDateString('pt-BR',{timeZone:'America/Sao_Paulo'});
@@ -77,17 +82,32 @@ async function prepareWeek() {
   show('Automação');
   notify(created ? `${created} pauta(s) salva(s) como rascunho.` : 'Os próximos sete dias já têm pautas.');
 }
+const scheduleFormat = new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});
+function bufferPanel(showAll=false) {
+  const overview = bufferOverview;
+  const label = {active:'Fila ativa',paused:'Pausada no Buffer',empty:'Pasta sem vídeos compatíveis',error:'Falha na última consulta'}[overview?.status] || 'Aguardando sincronização';
+  const queue = (overview?.queue || []).filter(item=>Date.parse(item.dueAt)>Date.now()).sort((a,b)=>a.dueAt.localeCompare(b.dueAt));
+  const lastUpdated = overview?.checkedAt ? scheduleFormat.format(new Date(overview.checkedAt)) : '';
+  return `<section class="panel buffer-panel">
+    <div class="buffer-header"><div><h2>Fila automática do TikTok</h2><p>@verdadeativa · 8h, 13h e 19h de Brasília</p></div><span class="pill ${overview?.status==='active'?'ok':'warn'}">${label}</span></div>
+    <div class="buffer-metrics"><div><strong>${overview?.eligible ?? '—'}</strong><span>Vídeos compatíveis no Drive</span></div><div><strong>${overview ? queue.length+' / '+overview.capacity : '—'}</strong><span>Agendamentos futuros no Buffer</span></div></div>
+    <h3>Próximos envios</h3>
+    <div class="buffer-list">${queue.slice(0,showAll?10:4).map(item=>`<div><time datetime="${esc(item.dueAt)}">${scheduleFormat.format(new Date(item.dueAt))}</time><strong>${esc(item.title||'Vídeo agendado')}</strong></div>`).join('') || '<p class="muted">Nenhum agendamento futuro confirmado nesta consulta.</p>'}</div>
+    <div class="buffer-links"><a href="https://rovix-drive-preview.onrender.com/cloud" target="_blank" rel="noopener">Abrir ROVIX Drive</a><a href="https://publish.buffer.com/" target="_blank" rel="noopener">Abrir Buffer</a><button data-buffer-refresh class="secondary">Atualizar fila</button></div>
+    <p class="buffer-note">Pasta PalavraViva_Social_Agent${lastUpdated ? ' · Consulta em '+lastUpdated : ''}</p>
+  </section>`;
+}
 function show(tab){view=tab;editing=null;notify('');$('title').textContent=tab;$('nav').innerHTML=tabs.map((t,i)=>'<button class="'+(tab===t?'on':'')+'" '+(tab===t?'aria-current="page"':'')+' data-tab="'+t+'"><span aria-hidden="true">'+icons[i]+'</span>'+t+'</button>').join('');
 if(tab==='Estratégia de conteúdo'){$('app').innerHTML='<h2>Pautas do canal</h2>'+posts.map(p=>'<article class="card"><button data-id="'+esc(p.id)+'">'+esc(p.title)+'</button><p>'+esc(p.bible_reference)+'</p><p>'+esc(p.reflection)+'</p></article>').join('');return}
 if(tab==='Prévias manuais'){$('app').innerHTML=posts.filter(p=>p.video_id).map(p=>'<article class="card"><h2>'+esc(p.title)+'</h2><p>'+esc(p.caption)+'</p><button data-preview="'+esc(p.video_id)+'">Reproduzir vídeo</button> <button data-tiktok-draft="'+esc(p.video_id)+'">Enviar rascunho ao TikTok</button> <button data-copy="'+esc(p.id)+'">Copiar legenda</button> <button data-download="'+esc(p.video_id)+'">Baixar vídeo</button> <a href="https://www.tiktok.com/tiktokstudio/upload" target="_blank" rel="noopener">Abrir TikTok Studio</a></article>').join('')||'<p>Vincule um vídeo ao roteiro para conferir a prévia com a legenda.</p>';$('app').insertAdjacentHTML('beforeend','<div id="player"></div>');return}
 if(tab==='Políticas'){$('app').innerHTML='<article class="card"><h2>Regras de aprovação</h2><p>Escolha um vídeo e revise a legenda antes de aprovar. Salvar como rascunho retira a aprovação. As datas do calendário seguem o horário de Brasília.</p></article>';return}
 if (tab === 'Automação') {
-  $('app').innerHTML = `<section class="panel workflow">
+  $('app').innerHTML = bufferPanel(true)+`<section class="panel workflow">
     <div><h2>Preparar a semana</h2><p>Cria pautas para os próximos sete dias a partir de hoje, às 19h de Brasília. Preenche os dias livres no calendário.</p></div>
     <button id="prepareWeek" class="primary">Gerar rascunhos</button>
   </section>
   <section class="panel"><h2>Pendências de produção</h2>${taskRows()}</section>
-  <section class="panel"><h2>Envio ao TikTok</h2><p>Envie o vídeo pelas prévias e finalize a publicação pelo aplicativo do TikTok.</p><p class="muted">A ROVIX remove vídeos e rascunhos após 24 horas. Revise e aprove as pautas que deseja manter.</p><button class="secondary" data-tab="Prévias manuais">Abrir prévias</button></section>`;
+  `;
   $('prepareWeek').onclick = action(prepareWeek);
   return;
 }
@@ -115,7 +135,7 @@ if (tab === 'Calendário') {
 if (tab === 'Visão geral') {
   const upcoming = posts.filter(post=>post.publish_date>=today()).sort((a,b)=>(a.publish_date+a.publish_time).localeCompare(b.publish_date+b.publish_time));
   const counts = [['Rascunhos',posts.filter(p=>p.status==='draft').length],['Aprovados',posts.filter(p=>p.status==='approved').length],['Vídeos na biblioteca',videos.length]];
-  $('app').innerHTML = `<div class="metrics">${counts.map(([label,count])=>`<article class="card"><span class="muted">${label}</span><div class="n">${count}</div></article>`).join('')}</div>
+  $('app').innerHTML = bufferPanel()+`<div class="metrics">${counts.map(([label,count])=>`<article class="card"><span class="muted">${label}</span><div class="n">${count}</div></article>`).join('')}</div>
    <div class="dashboard-grid"><section class="panel"><div class="row"><h2>Próximas pautas</h2><button class="secondary" data-tab="Calendário">Calendário</button></div>${list(upcoming.slice(0,5))}</section>
    <section class="panel"><div class="row"><h2>Pendências</h2><button class="secondary" data-tab="Automação">Ver tarefas</button></div>${taskRows(5)}</section></div>`;
   return;
@@ -128,6 +148,12 @@ $('edit').onsubmit=action(async ev=>{const row=Object.fromEntries(new FormData($
 $('nav').onclick=e=>{const tab=e.target.closest('[data-tab]')?.dataset.tab;if(tab)show(tab)};
 $('newPost').onclick=()=>show('Criar post');
 $('app').addEventListener('click',async e=>{try{
+ if (e.target.closest('[data-buffer-refresh]')) {
+   const current = view;
+   bufferOverview = await api('buffer/overview');
+   if (view === current) show(current);
+   return;
+ }
  const tab=e.target.closest('[data-tab]')?.dataset.tab;
  if(tab){show(tab);return}
  if (e.target.dataset.tiktokDraft) {
