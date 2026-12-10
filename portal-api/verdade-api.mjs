@@ -210,6 +210,27 @@ if (op==='buffer/overview' && req.method==='GET') {
   const overview = await readStoredJson('verdade-ativa/buffer/overview.json');
   return send(200,overview?.value || null);
 }
+if (op==='posts/delete' && req.method==='POST') {
+  const {id,updated_at} = JSON.parse(await body(req,2048));
+  if (typeof id!=='string' || !/^[a-f0-9-]{36}$/.test(id)) return send(400,{error:'Post inválido.'});
+  const key=root+'posts/'+id+'.json';
+  const saved=await readStoredJson(key);
+  if (!saved) return send(200,{ok:true});
+  if (saved.value.updated_at!==updated_at) return send(409,{error:'O post foi alterado. Atualize o painel antes de apagar.'});
+  await client.send(new DeleteObjectCommand({Bucket:bucket,Key:key,IfMatch:saved.etag}));
+  return send(200,{ok:true});
+}
+if (op==='videos/delete' && req.method==='POST') {
+  const {id}=JSON.parse(await body(req,2048));
+  if (typeof id!=='string' || !/^[a-f0-9-]{36}$/.test(id)) return send(400,{error:'Vídeo inválido.'});
+  const [video]=await list('videos/'+id+'-');
+  if (!video) return send(200,{ok:true});
+  for (const post of await list('posts/')) {
+    if ((await readStoredJson(post.Key))?.value.video_id===id) return send(409,{error:'Este vídeo está vinculado a um post. Remova o vínculo ou apague o post primeiro.'});
+  }
+  await client.send(new DeleteObjectCommand({Bucket:bucket,Key:video.Key,IfMatch:video.ETag}));
+  return send(200,{ok:true});
+}
 if(op==='logout'){sessions.delete(token);return send(200,{ok:true})}
 if(op==='state'&&req.method==='GET'){const [keys,media]=await Promise.all([list('posts/'),list('videos/')]);const posts=await Promise.all(keys.map(async o=>JSON.parse(await (await client.send(new GetObjectCommand({Bucket:bucket,Key:o.Key}))).Body.transformToString())));const videos=media.map(o=>{const base=o.Key.slice((root+'videos/').length);return {id:base.slice(0,36),name:base.slice(37),size_bytes:o.Size}});return send(200,{posts:posts.sort((a,b)=>a.publish_date.localeCompare(b.publish_date)),videos})}
 if(op==='posts'&&req.method==='POST'){const row=JSON.parse(await body(req,150000));if(!row.title?.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(row.publish_date)||!/^\d{2}:\d{2}/.test(row.publish_time)||!['draft','approved'].includes(row.status))return send(400,{error:'Revise os campos do roteiro.'});if(row.status==='approved'&&(!row.caption?.trim()||!row.video_id))return send(400,{error:'Escolha vídeo e legenda.'});const {weekly_seed: weeklySeed, ...post} = row;
