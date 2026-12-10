@@ -16,7 +16,7 @@ async function refresh(){const state=await api('state');posts=state.posts;videos
 function list(items){return items.map(p=>'<article class="card"><button data-id="'+esc(p.id)+'">'+esc(p.title)+'</button><p>'+esc(p.publish_date)+' · '+esc(p.publish_time.slice(0,5))+' · '+esc(({draft:'Rascunho',approved:'Aprovado',published:'Publicado'})[p.status]||p.status)+'</p></article>').join('')||'<p>Nenhum conteúdo nesta lista.</p>'}
 function show(tab){view=tab;editing=null;notify('');$('title').textContent=tab;$('nav').innerHTML=tabs.map(t=>'<button class="'+(tab===t?'on':'')+'" data-tab="'+t+'">'+t+'</button>').join('');
 if(tab==='Estratégia de conteúdo'){$('app').innerHTML='<h2>Pautas do canal</h2>'+posts.map(p=>'<article class="card"><button data-id="'+esc(p.id)+'">'+esc(p.title)+'</button><p>'+esc(p.bible_reference)+'</p><p>'+esc(p.reflection)+'</p></article>').join('');return}
-if(tab==='Prévias manuais'){$('app').innerHTML=posts.filter(p=>p.video_id).map(p=>'<article class="card"><h2>'+esc(p.title)+'</h2><p>'+esc(p.caption)+'</p><button data-preview="'+esc(p.video_id)+'">Reproduzir vídeo</button> <button data-copy="'+esc(p.id)+'">Copiar legenda</button> <button data-download="'+esc(p.video_id)+'">Baixar vídeo</button> <a href="https://www.tiktok.com/tiktokstudio/upload" target="_blank" rel="noopener">Abrir TikTok Studio</a></article>').join('')||'<p>Vincule um vídeo ao roteiro para conferir a prévia com a legenda.</p>';$('app').insertAdjacentHTML('beforeend','<div id="player"></div>');return}
+if(tab==='Prévias manuais'){$('app').innerHTML=posts.filter(p=>p.video_id).map(p=>'<article class="card"><h2>'+esc(p.title)+'</h2><p>'+esc(p.caption)+'</p><button data-preview="'+esc(p.video_id)+'">Reproduzir vídeo</button> <button data-tiktok-draft="'+esc(p.video_id)+'">Enviar rascunho ao TikTok</button> <button data-copy="'+esc(p.id)+'">Copiar legenda</button> <button data-download="'+esc(p.video_id)+'">Baixar vídeo</button> <a href="https://www.tiktok.com/tiktokstudio/upload" target="_blank" rel="noopener">Abrir TikTok Studio</a></article>').join('')||'<p>Vincule um vídeo ao roteiro para conferir a prévia com a legenda.</p>';$('app').insertAdjacentHTML('beforeend','<div id="player"></div>');return}
 if(tab==='Políticas'){$('app').innerHTML='<article class="card"><h2>Regras de aprovação</h2><p>Escolha um vídeo e revise a legenda antes de aprovar. Salvar como rascunho retira a aprovação. As datas do calendário seguem o horário de Brasília.</p></article>';return}
 if(tab==='Automação'){$('app').innerHTML='<article class="card"><h2>Publicação automática pendente</h2><p>O painel guarda os horários planejados. O envio pelo TikTok Studio é manual.</p><button data-tab="Conexão">Ver conexão</button></article>';$('app').querySelector('button').onclick=()=>show('Conexão');return}
 if(tab==='Criar post')return editor(null);
@@ -29,6 +29,24 @@ function editor(p){editing=p;$('title').textContent=p?'Revisar publicação':'Cr
 $('edit').onsubmit=action(async ev=>{const row=Object.fromEntries(new FormData($('edit')));row.video_id ||= null;const approved=ev.submitter?.value==='approve';if(approved&&(!row.video_id||!row.caption.trim()))throw Error('Selecione o vídeo e revise a legenda antes de aprovar.');row.status=approved?'approved':'draft';row.approved_at=approved?new Date().toISOString():null;if(p){row.id=p.id;row.updated_at=p.updated_at}await api('posts',{method:'POST',body:JSON.stringify(row)});await refresh();show('Aprovações');notify('Conteúdo salvo.')})}
 $('nav').onclick=e=>{if(e.target.dataset.tab)show(e.target.dataset.tab)};
 $('app').addEventListener('click',async e=>{try{
+ if (e.target.dataset.tiktokDraft) {
+   const button = e.target;
+   if (button.disabled) return;
+   button.disabled = true;
+   notify('Consultando envio ao TikTok…');
+   try {
+     const {status} = await api('tiktok/draft',{method:'POST',body:JSON.stringify({videoId:button.dataset.tiktokDraft})});
+     const messages = {
+       SEND_TO_USER_INBOX:'Rascunho entregue. Abra as notificações no aplicativo TikTok para continuar.',
+       PUBLISH_COMPLETE:'O TikTok confirmou a publicação.',
+       PROCESSING_UPLOAD:'O TikTok está processando o vídeo. Clique no botão novamente para consultar.'
+     };
+     notify(messages[status] || 'Status no TikTok: '+status);
+   } finally {
+     button.disabled = false;
+   }
+   return;
+ }
  if(e.target.dataset.copy){const p=posts.find(p=>p.id===e.target.dataset.copy);await navigator.clipboard.writeText(p.caption);notify('Legenda copiada.');return}
  if(e.target.dataset.download){const v=videos.find(v=>v.id===e.target.dataset.download);const {signedUrl}=await api('preview?id='+encodeURIComponent(v.id)+'&download=1');const link=document.createElement('a');link.href=signedUrl;link.download=v.name;link.click();return}
 if(e.target.dataset.id)editor(posts.find(p=>p.id===e.target.dataset.id));if(e.target.dataset.preview){const v=videos.find(v=>v.id===e.target.dataset.preview);const {signedUrl}=await api('preview?id='+encodeURIComponent(v.id));const player=document.createElement('video');player.controls=true;player.src=signedUrl;$('player').replaceChildren(player)}}catch(error){notify(error.message)}});
