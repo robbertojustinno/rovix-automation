@@ -1,6 +1,7 @@
 import {copyDriveItem,listDriveRows} from "./drive-copy.mjs";
 import {handleFolderSharing,revokeFolderShare,serveFolderShare} from "./folder-sharing.mjs";
 import http from "node:http";
+import {startVerdadeQueue} from "./verdade-buffer.mjs";
 import {DRIVE_IMAGE_POLICY} from "./social-drive-content.mjs";
 import {handleSocialAgent} from "./social-agent.mjs";
 import crypto from "node:crypto";
@@ -480,3 +481,30 @@ const server=http.createServer(async(req,res)=>{
 });
 
 server.listen(PORT,"0.0.0.0",()=>console.log("ROVIX Drive API listening on",PORT));
+
+const bufferQueuePrefix = "verdade-ativa/buffer/";
+startVerdadeQueue({
+  readFiles: readLiveFiles,
+  signVideo: key => getSignedUrl(s3(),new GetObjectCommand({Bucket:R2_BUCKET,Key:key}),{expiresIn:3600}),
+  async readState(id) {
+    try {
+      const object = await s3().send(new GetObjectCommand({Bucket:R2_BUCKET,Key:bufferQueuePrefix+id+".json"}));
+      return {value:JSON.parse(await object.Body.transformToString()),etag:object.ETag};
+    } catch (error) {
+      if (error.$metadata?.httpStatusCode === 404) return null;
+      throw error;
+    }
+  },
+  async writeState(id,value,etag) {
+    try {
+      const result = await s3().send(new PutObjectCommand({
+        Bucket:R2_BUCKET,Key:bufferQueuePrefix+id+".json",ContentType:"application/json",
+        Body:JSON.stringify(value),...(etag ? {IfMatch:etag} : {IfNoneMatch:"*"})
+      }));
+      return {value,etag:result.ETag};
+    } catch (error) {
+      if ([409,412].includes(error.$metadata?.httpStatusCode)) return null;
+      throw error;
+    }
+  }
+});
