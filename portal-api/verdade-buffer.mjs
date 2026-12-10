@@ -85,11 +85,13 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
     if (running) return;
     running = true;
     let lease;
+    const overview = {status:"checking",eligible:null,queue:[],capacity:MAX_PENDING};
     try {
       const started = Date.now();
       const files = await videos();
       console.info('Palavra Viva: vídeos elegíveis na pasta:',files.length);
-      if (!files.length) return;
+      overview.eligible = files.length;
+      if (!files.length) overview.status = 'empty';
       const lock = await readState('lease');
       if (lock?.value.until > Date.now()) {
         setTimeout(fillQueue,lock.value.until-Date.now()+1000).unref();
@@ -98,9 +100,11 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
       lease = await writeState('lease',{until:Date.now()+5*60000},lock?.etag || null);
       if (!lease) return;
       const {channel,organizationId} = await channelForVerdade();
-      if (channel.isQueuePaused) {console.info('Palavra Viva: fila pausada no Buffer');return;}
-      const {posts} = await graph('query { posts(input:{organizationId:'+JSON.stringify(organizationId)+',filter:{channelIds:['+JSON.stringify(channel.id)+'],status:[scheduled]}},first:20) { edges { node { id dueAt } } } }');
+      overview.status = channel.isQueuePaused ? 'paused' : files.length ? 'active' : 'empty';
+      const {posts} = await graph('query { posts(input:{organizationId:'+JSON.stringify(organizationId)+',filter:{channelIds:['+JSON.stringify(channel.id)+'],status:[scheduled]}},first:20) { edges { node { id dueAt text } } } }');
       const pending = posts.edges.map(edge=>edge.node.dueAt).filter(value=>Number.isFinite(Date.parse(value)));
+      overview.queue = posts.edges.map(({node})=>({dueAt:node.dueAt,title:String(node.text||'').slice(0,150)})).filter(item=>Number.isFinite(Date.parse(item.dueAt)));
+      if (channel.isQueuePaused) return;
       const slots = nextSlots(Date.now(),pending,Math.max(0,MAX_PENDING-posts.edges.length));
       console.info('Palavra Viva: vídeos na fila e vagas calculadas:',posts.edges.length,slots.length);
       let scheduled = 0;
@@ -132,14 +136,21 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
           throw Error('Buffer recusou o agendamento ou não confirmou o ID.');
         }
         await writeState(file.id,{assetId:asset.id,dueAt,postId:result.post.id},reserved.etag);
+        overview.queue.push({dueAt,title:input.text});
         slots.shift();
         scheduled++;
       }
       if (scheduled) console.info('Palavra Viva: vídeos agendados no Buffer:',scheduled);
     } catch (error) {
+      overview.status = 'error';
       console.warn('Palavra Viva: fila Buffer:',error.message);
     } finally {
       if (lease?.etag) {
+        try {
+          const prior = await readState('overview');
+          if (overview.status === 'error' && !overview.queue.length) overview.queue = prior?.value.queue || [];
+          await writeState('overview',{...overview,checkedAt:new Date().toISOString()},prior?.etag || null);
+        } catch (error) {console.warn('Palavra Viva: resumo da fila:',error.name);}
         try {await writeState('lease',{until:0},lease.etag);}
         catch (error) {console.warn('Palavra Viva: liberação da fila:',error.name);}
       }
