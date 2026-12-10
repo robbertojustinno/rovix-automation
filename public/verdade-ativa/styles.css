@@ -91,3 +91,47 @@ body.logged-in #shell{display:block!important}
   .row{flex-wrap:wrap}
   .grid{grid-template-columns:1fr}
 }
+
+:root{--l:#253b57;--m:#a8bacf;--a:#52e4ca}
+body{font:15px/1.5 "Segoe UI",system-ui,sans-serif;background:radial-gradient(ellipse at 55% -12%,#1a3857,#090f1b 55%)}
+aside{width:232px;overflow-y:auto;z-index:2}
+main{margin-left:232px}
+.brand{gap:10px;margin-bottom:22px}
+.brand img{width:44px!important;height:44px!important}
+.brand span{letter-spacing:0;font-size:15px}
+.brand small{margin-top:4px;letter-spacing:1.4px}
+nav button{display:flex;align-items:center;gap:10px;font-size:14px}
+nav button span{width:18px;color:var(--a);font-size:16px}
+nav button.on{background:#152b40;color:#fff;box-shadow:inset 3px 0 var(--a)}
+header{border-bottom:1px solid var(--l);padding-bottom:20px;margin-bottom:24px;gap:12px;justify-content:flex-start}
+header>div{margin-right:auto}
+.account{margin:0;color:var(--m);font-size:13px}
+h1{line-height:1.15}h2{font-size:18px;margin:0 0 10px}
+#app>.panel{margin-bottom:16px}
+.metrics,.dashboard-grid{display:grid;gap:16px;margin-bottom:16px}
+.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+.dashboard-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+.metrics .n{color:var(--a);margin-top:5px}
+.content-row{display:flex;align-items:center;justify-content:space-between;gap:14px;border-top:1px solid var(--l);padding:12px 0;margin:0}
+.content-row:first-of-type{margin-top:12px}
+.content-row p{margin:4px 0 0;color:var(--m);font-size:13px}
+.content-row .pill{padding:3px 9px;font-size:12px;white-space:nowrap}
+.status-draft{color:#ffd58d;background:#69501b33}
+.status-approved{color:#97ffdc;background:#1d816333}
+.status-published{color:#a7d2ff;background:#2a668c33}
+.workflow{display:flex;justify-content:space-between;align-items:center;gap:20px}
+.workflow p{margin:0;color:var(--m)}
+#app button:not(.primary):not(.text-button),header button:not(.primary){font:inherit;font-size:13px;background:#172940;border:1px solid #324b69;color:var(--t);padding:8px 11px;border-radius:8px}
+#app button.text-button{background:none;border:0;padding:0;color:#e6f3ff;font:inherit;font-weight:700;text-align:left}
+#app button:hover:not(:disabled),header button:hover:not(:disabled){filter:brightness(1.16)}
+button:disabled{opacity:.55;cursor:wait}
+button:focus-visible,a:focus-visible{outline:2px solid var(--a);outline-offset:3px}
+.calendar{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));gap:5px;margin-top:16px}
+.calendar-day{min-height:72px;background:#0c1a2c;border:1px solid var(--l);border-radius:6px;padding:6px;min-width:0}
+.calendar-day.is-today{border-color:var(--a)}
+.weekday{font-size:12px;color:var(--m)}
+#app .calendar-day button{display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:3px 5px;margin-top:4px}
+#month{max-width:230px}
+@media(max-width:1050px){.dashboard-grid{grid-template-columns:1fr}}
+@media(max-width:900px){aside{width:100%;overflow:visible}main{margin:0}nav button{font-size:12px}.brand{margin:0 0 10px}header{padding-bottom:16px}}
+@media(max-width:540px){.panel,.card{padding:13px}.metrics{gap:7px}.metrics .muted{display:block;font-size:11px;min-height:32px}.metrics .n{font-size:24px}.workflow{align-items:flex-start;flex-direction:column;gap:12px}.calendar-day{min-height:52px;padding:3px}.weekday{font-size:10px}.calendar{gap:3px}#app .calendar-day button{font-size:10px;padding:2px}}
