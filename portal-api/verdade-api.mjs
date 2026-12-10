@@ -206,6 +206,10 @@ if (op.startsWith('tiktok/') && req.method === 'POST') {
     return send(200,{ok:true});
   }
 }
+if (op==='buffer/overview' && req.method==='GET') {
+  const overview = await readStoredJson('verdade-ativa/buffer/overview.json');
+  return send(200,overview?.value || null);
+}
 if(op==='logout'){sessions.delete(token);return send(200,{ok:true})}
 if(op==='state'&&req.method==='GET'){const [keys,media]=await Promise.all([list('posts/'),list('videos/')]);const posts=await Promise.all(keys.map(async o=>JSON.parse(await (await client.send(new GetObjectCommand({Bucket:bucket,Key:o.Key}))).Body.transformToString())));const videos=media.map(o=>{const base=o.Key.slice((root+'videos/').length);return {id:base.slice(0,36),name:base.slice(37),size_bytes:o.Size}});return send(200,{posts:posts.sort((a,b)=>a.publish_date.localeCompare(b.publish_date)),videos})}
 if(op==='posts'&&req.method==='POST'){const row=JSON.parse(await body(req,150000));if(!row.title?.trim()||!/^\d{4}-\d{2}-\d{2}$/.test(row.publish_date)||!/^\d{2}:\d{2}/.test(row.publish_time)||!['draft','approved'].includes(row.status))return send(400,{error:'Revise os campos do roteiro.'});if(row.status==='approved'&&(!row.caption?.trim()||!row.video_id))return send(400,{error:'Escolha vídeo e legenda.'});const {weekly_seed: weeklySeed, ...post} = row;
