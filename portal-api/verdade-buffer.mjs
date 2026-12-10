@@ -57,7 +57,7 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
   async function videos() {
     const owner = 'owner_id=eq.'+OWNER;
     const [folder] = await readFiles('rovix_files?'+owner+'&kind=eq.folder&parent_id=is.null&name=eq.'+FOLDER+'&select=id&limit=1');
-    if (!folder) return [];
+    if (!folder) {console.info('Palavra Viva: pasta não localizada na conta configurada');return [];}
     const files = [];
     for (let offset=0;;offset+=500) {
       const page = await readFiles('rovix_files?'+owner+'&kind=eq.file&parent_id=eq.'+encodeURIComponent(folder.id)+'&select=id,name,object_key&order=name.asc,id.asc&limit=500&offset='+offset);
@@ -91,12 +91,14 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
       const lease = await writeState('lease',{until:started+5*60000},lock?.etag || null);
       if (!lease) return;
       const files = await videos();
+      console.info('Palavra Viva: vídeos elegíveis na pasta:',files.length);
       if (!files.length) return;
       const {channel,organizationId} = await channelForVerdade();
-      if (channel.isQueuePaused) return;
+      if (channel.isQueuePaused) {console.info('Palavra Viva: fila pausada no Buffer');return;}
       const {posts} = await graph('query { posts(input:{organizationId:'+JSON.stringify(organizationId)+',filter:{channelIds:['+JSON.stringify(channel.id)+'],status:[scheduled]}},first:20) { edges { node { id dueAt } } } }');
       const pending = posts.edges.map(edge=>edge.node.dueAt).filter(value=>Number.isFinite(Date.parse(value)));
       const slots = nextSlots(Date.now(),pending,Math.max(0,MAX_PENDING-posts.edges.length));
+      console.info('Palavra Viva: vídeos na fila e vagas calculadas:',posts.edges.length,slots.length);
       let scheduled = 0;
       for (const file of files) {
         if (!slots.length || Date.now()-started>2*60000) break;
