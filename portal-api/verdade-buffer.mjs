@@ -1,0 +1,142 @@
+
+const FOLDER = 'PalavraViva_Social_Agent';
+const OWNER = 'c926b386-69e0-4fbb-be99-6aa1a7872d86';
+const HOURS = [11,16,22]; // 08h, 13h e 19h em Brasília.
+const MAX_PENDING = 10;
+
+export function nextSlots(now, queued, count) {
+  const local = new Date(now - 3 * 3600000);
+  const slots = [];
+  const perDay = new Map();
+  for (const dueAt of queued) {
+    const day = new Date(Date.parse(dueAt)-3*3600000).toISOString().slice(0,10);
+    perDay.set(day,(perDay.get(day)||0)+1);
+  }
+  for (let offset=0; offset<10 && slots.length<count; offset++) {
+    const day = new Date(Date.UTC(local.getUTCFullYear(),local.getUTCMonth(),local.getUTCDate()+offset)).toISOString().slice(0,10);
+    for (const hour of HOURS) {
+      const at = new Date(day+'T'+String(hour).padStart(2,'0')+':00:00Z');
+      if (slots.length===count || (perDay.get(day)||0)>=3) break;
+      if (+at<=now+15*60000 || queued.some(value=>Date.parse(value)===+at)) continue;
+      slots.push(at.toISOString());
+      perDay.set(day,(perDay.get(day)||0)+1);
+    }
+  }
+  return slots;
+}
+
+export function startVerdadeQueue({readFiles, signVideo, readState, writeState}) {
+  const apiKey = process.env.VERDADE_BUFFER_API_KEY?.trim();
+  if (!apiKey || !readFiles) return;
+  const headers = {Authorization:'Bearer '+apiKey,'Content-Type':'application/json'};
+
+  async function graph(query, variables) {
+    const response = await fetch('https://api.buffer.com',{
+      method:'POST',headers,body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(20000)
+    });
+    if (!response.ok) throw Error('Buffer HTTP '+response.status);
+    const {data,errors} = await response.json();
+    if (errors?.length || !data) {
+      const error = new Error('Buffer GraphQL: '+(errors?.[0]?.extensions?.code || 'sem dados'));
+      error.rejected = errors?.every(item=>item.extensions?.code==='GRAPHQL_VALIDATION_FAILED');
+      throw error;
+    }
+    return data;
+  }
+
+  async function channelForVerdade() {
+    const {account} = await graph('query { account { organizations { id } } }');
+    for (const org of account.organizations) {
+      const {channels} = await graph('query { channels(input:{organizationId:'+JSON.stringify(org.id)+'}) { id name service isQueuePaused } }');
+      const channel = channels.find(entry=>entry.service==='tiktok' && entry.name.toLowerCase().replace(/^@/,'')==='verdadeativa');
+      if (channel) return {channel,organizationId:org.id};
+    }
+    throw Error('Canal TikTok @verdadeativa indisponível no Buffer.');
+  }
+
+  async function videos() {
+    const owner = 'owner_id=eq.'+OWNER;
+    const [folder] = await readFiles('rovix_files?'+owner+'&kind=eq.folder&parent_id=is.null&name=eq.'+FOLDER+'&select=id&limit=1');
+    if (!folder) return [];
+    const files = [];
+    for (let offset=0;;offset+=500) {
+      const page = await readFiles('rovix_files?'+owner+'&kind=eq.file&parent_id=eq.'+encodeURIComponent(folder.id)+'&select=id,name,object_key&order=name.asc,id.asc&limit=500&offset='+offset);
+      files.push(...page.filter(item=>/\.(mp4|mov|webm)$/i.test(item.name) && item.object_key?.startsWith(OWNER+'/')));
+      if (page.length<500) return files;
+    }
+  }
+
+  async function assetFor(file, organizationId, previous) {
+    if (previous?.assetId) {
+      const data = await graph('query { assets(input:{organizationId:'+JSON.stringify(organizationId)+',ids:['+JSON.stringify(previous.assetId)+']}) { edges { node { id status type } } } }');
+      return data.assets.edges[0]?.node;
+    }
+    const response = await fetch('https://uploads.buffer.com/uploads/url',{
+      method:'POST',headers:{...headers,Prefer:'wait=20'},
+      body:JSON.stringify({url:await signVideo(file.object_key),metadata:{name:file.name,organizationId}}),
+      signal:AbortSignal.timeout(28000)
+    });
+    if (!response.ok) throw Error('Upload no Buffer HTTP '+response.status);
+    return response.json();
+  }
+
+  let running = false;
+  async function fillQueue() {
+    if (running) return;
+    running = true;
+    try {
+      const started = Date.now();
+      const lock = await readState('lease');
+      if (lock?.value.until > started) return;
+      const lease = await writeState('lease',{until:started+5*60000},lock?.etag || null);
+      if (!lease) return;
+      const files = await videos();
+      if (!files.length) return;
+      const {channel,organizationId} = await channelForVerdade();
+      if (channel.isQueuePaused) return;
+      const {posts} = await graph('query { posts(input:{organizationId:'+JSON.stringify(organizationId)+',filter:{channelIds:['+JSON.stringify(channel.id)+'],status:[scheduled]}},first:20) { edges { node { id dueAt } } } }');
+      const pending = posts.edges.map(edge=>edge.node.dueAt).filter(value=>Number.isFinite(Date.parse(value)));
+      const slots = nextSlots(Date.now(),pending,Math.max(0,MAX_PENDING-posts.edges.length));
+      let scheduled = 0;
+      for (const file of files) {
+        if (!slots.length || Date.now()-started>2*60000) break;
+        let record = await readState(file.id);
+        if (record?.value.scheduling || record?.value.postId) continue;
+        const asset = await assetFor(file,organizationId,record?.value);
+        if (!asset?.id) continue;
+        if (!record) record = await writeState(file.id,{assetId:asset.id},null);
+        if (!record || asset.status!=='ready' || asset.type!=='video') continue;
+        const dueAt = slots[0];
+        const reserved = await writeState(file.id,{assetId:asset.id,dueAt,scheduling:true},record.etag);
+        if (!reserved) continue;
+        const input = {
+          channelId:channel.id,schedulingType:'automatic',mode:'customScheduled',dueAt,
+          text:file.name.replace(/\.[^.]+$/,'').replace(/_/g,' ').trim().slice(0,150),
+          assets:[{video:{id:asset.id}}]
+        };
+        let result;
+        try {
+          ({createPost:result} = await graph('mutation CreatePost($input:CreatePostInput!){createPost(input:$input){... on PostActionSuccess{post{id}} ... on MutationError{message}}}',{input}));
+        } catch (error) {
+          if (error.rejected) await writeState(file.id,{assetId:asset.id},reserved.etag);
+          throw error;
+        }
+        if (!result?.post?.id) {
+          if (result?.message) await writeState(file.id,{assetId:asset.id},reserved.etag);
+          throw Error('Buffer recusou o agendamento ou não confirmou o ID.');
+        }
+        await writeState(file.id,{assetId:asset.id,dueAt,postId:result.post.id},reserved.etag);
+        slots.shift();
+        scheduled++;
+      }
+      if (scheduled) console.info('Palavra Viva: vídeos agendados no Buffer:',scheduled);
+    } catch (error) {
+      console.warn('Palavra Viva: fila Buffer:',error.message);
+    } finally {
+      running=false;
+    }
+  }
+
+  void fillQueue();
+  setInterval(fillQueue,10*60*1000).unref();
+}
