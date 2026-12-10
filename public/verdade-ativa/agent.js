@@ -99,7 +99,24 @@ function bufferPanel(showAll=false) {
 }
 function show(tab){view=tab;editing=null;notify('');$('title').textContent=tab;$('nav').innerHTML=tabs.map((t,i)=>'<button class="'+(tab===t?'on':'')+'" '+(tab===t?'aria-current="page"':'')+' data-tab="'+t+'"><span aria-hidden="true">'+icons[i]+'</span>'+t+'</button>').join('');
 if(tab==='Estratégia de conteúdo'){$('app').innerHTML='<h2>Pautas do canal</h2>'+posts.map(p=>'<article class="card"><button data-id="'+esc(p.id)+'">'+esc(p.title)+'</button><p>'+esc(p.bible_reference)+'</p><p>'+esc(p.reflection)+'</p></article>').join('');return}
-if(tab==='Prévias manuais'){$('app').innerHTML=posts.filter(p=>p.video_id).map(p=>'<article class="card"><h2>'+esc(p.title)+'</h2><p>'+esc(p.caption)+'</p><button data-preview="'+esc(p.video_id)+'">Reproduzir vídeo</button> <button data-tiktok-draft="'+esc(p.video_id)+'">Enviar rascunho ao TikTok</button> <button data-copy="'+esc(p.id)+'">Copiar legenda</button> <button data-download="'+esc(p.video_id)+'">Baixar vídeo</button> <a href="https://www.tiktok.com/tiktokstudio/upload" target="_blank" rel="noopener">Abrir TikTok Studio</a></article>').join('')||'<p>Vincule um vídeo ao roteiro para conferir a prévia com a legenda.</p>';$('app').insertAdjacentHTML('beforeend','<div id="player"></div>');return}
+if (tab==='Prévias manuais') {
+  const playable = posts.filter(hasVideo);
+  if (!playable.length) {
+    $('app').innerHTML = '<section class="panel"><h2>Nenhum vídeo vinculado</h2><p>Abra um post em Aprovações e selecione um vídeo da biblioteca.</p><button class="primary" data-tab="Aprovações">Abrir aprovações</button></section>';
+    return;
+  }
+  $('app').innerHTML = `<div class="preview-layout">
+    <section class="panel preview-workspace" aria-label="Prévia do vídeo">
+      <div class="preview-stage" id="previewStage"></div>
+      <div class="preview-caption" id="previewCaption"></div>
+    </section>
+    <section class="panel preview-selector"><h2>Vídeos vinculados</h2>
+      ${playable.map(post=>`<button class="preview-choice" data-select-preview="${esc(post.id)}"><strong>${esc(post.title)}</strong><span>${esc(states[post.status] || post.status)} · ${esc(formatDay(post.publish_date))}</span></button>`).join('')}
+    </section>
+  </div>`;
+  void selectPreview(playable[0]);
+  return;
+}
 if(tab==='Políticas'){$('app').innerHTML='<article class="card"><h2>Regras de aprovação</h2><p>Escolha um vídeo e revise a legenda antes de aprovar. Salvar como rascunho retira a aprovação. As datas do calendário seguem o horário de Brasília.</p></article>';return}
 if (tab === 'Automação') {
   $('app').innerHTML = bufferPanel(true)+`<section class="panel workflow">
@@ -142,12 +159,46 @@ if (tab === 'Visão geral') {
 }
 $('app').innerHTML = '<section class="panel">'+list(posts.filter(p=>['approved','draft'].includes(p.status)))+'</section>';
 }
+async function selectPreview(post) {
+  const stage = $('previewStage');
+  const caption = $('previewCaption');
+  const video = videos.find(item => item.id === post.video_id);
+  if (!stage || !caption || !video) return;
+  for (const button of $('app').querySelectorAll('[data-select-preview]')) {
+    button.setAttribute('aria-pressed',String(button.dataset.selectPreview===post.id));
+  }
+  stage.dataset.post = post.id;
+  stage.innerHTML = '<p role="status">Carregando vídeo…</p>';
+  caption.innerHTML = `<div class="preview-title">
+    <span class="pill status-${esc(post.status)}">${esc(states[post.status] || post.status)}</span><h2>${esc(post.title)}</h2>
+    <p class="muted">${esc(video.name)}</p>
+  </div><h3>Legenda</h3><p class="preview-text">${esc(post.caption?.trim() || 'Ainda sem legenda.')}</p>
+  <div class="preview-actions"><button class="primary" data-tiktok-draft="${esc(video.id)}">Enviar rascunho ao TikTok</button>
+  <button class="secondary" data-id="${esc(post.id)}">Editar post</button>
+  ${post.caption?.trim()? `<button class="secondary" data-copy="${esc(post.id)}">Copiar legenda</button>`:''}
+  <button class="secondary" data-download="${esc(video.id)}">Baixar vídeo</button></div>`;
+  try {
+    const {signedUrl} = await api('preview?id='+encodeURIComponent(video.id));
+    if (stage.dataset.post !== post.id || !stage.isConnected) return;
+    const player = document.createElement('video');
+    player.src = signedUrl;
+    player.preload = 'metadata';
+    player.controls = true;
+    player.playsInline = true;
+    player.setAttribute('aria-label','Prévia de '+post.title);
+    stage.replaceChildren(player);
+  } catch {
+    if (stage.dataset.post === post.id) stage.textContent = 'Não foi possível carregar o vídeo. Selecione-o novamente para tentar.';
+  }
+}
 async function upload(){let f=$('videoFile').files[0];if(!f||f.size>50*1024*1024)throw Error('Selecione um vídeo de até 50 MB.');await api('upload?name='+encodeURIComponent(f.name),{method:'POST',headers:{'Content-Type':f.type},body:f});await refresh();show('Biblioteca');notify('Vídeo salvo.')}
 function editor(p){editing=p;$('title').textContent=p?'Revisar publicação':'Criar post';const fields=[['title','Título'],['bible_reference','Referência bíblica'],['script','Roteiro'],['reflection','Reflexão'],['prayer','Oração'],['caption','Legenda']];$('app').innerHTML='<form id="edit" class="card">'+fields.map(([k,l])=>'<label>'+l+'<textarea name="'+k+'" '+(k==='title'?'required':'')+'>'+esc(p?.[k])+'</textarea></label>').join('')+'<label>Vídeo<select name="video_id"><option value="">Selecionar depois</option>'+videos.map(v=>'<option value="'+esc(v.id)+'" '+(v.id===p?.video_id?'selected':'')+'>'+esc(v.name)+'</option>').join('')+'</select></label><label>Data<input name="publish_date" type="date" required value="'+esc(p?.publish_date||today())+'"></label><label>Horário de Brasília<input name="publish_time" type="time" required value="'+esc(p?.publish_time?.slice(0,5)||'19:00')+'"></label><button>Salvar rascunho</button> <button value="approve">Salvar e aprovar</button></form>';if(p&&!['draft','approved'].includes(p.status)){for(const el of $('edit').elements)el.disabled=true;return}
 $('edit').onsubmit=action(async ev=>{const row=Object.fromEntries(new FormData($('edit')));row.video_id ||= null;const approved=ev.submitter?.value==='approve';if(approved&&(!row.video_id||!row.caption.trim()))throw Error('Selecione o vídeo e revise a legenda antes de aprovar.');row.status=approved?'approved':'draft';row.approved_at=approved?new Date().toISOString():null;if(p){row.id=p.id;row.updated_at=p.updated_at}await api('posts',{method:'POST',body:JSON.stringify(row)});await refresh();show('Aprovações');notify('Conteúdo salvo.')})}
 $('nav').onclick=e=>{const tab=e.target.closest('[data-tab]')?.dataset.tab;if(tab)show(tab)};
 $('newPost').onclick=()=>show('Criar post');
 $('app').addEventListener('click',async e=>{try{
+ const selected = e.target.closest('[data-select-preview]')?.dataset.selectPreview;
+ if(selected){const post=posts.find(item=>item.id===selected);if(post)await selectPreview(post);return}
  if (e.target.closest('[data-buffer-refresh]')) {
    const current = view;
    bufferOverview = await api('buffer/overview');
