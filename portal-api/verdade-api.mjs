@@ -1,10 +1,73 @@
-import {createCipheriv,randomBytes,randomUUID,timingSafeEqual,createHash} from 'node:crypto';
+import {createCipheriv,createDecipheriv,randomBytes,randomUUID,timingSafeEqual,createHash} from 'node:crypto';
 import {S3Client,GetObjectCommand,PutObjectCommand,DeleteObjectCommand,ListObjectsV2Command} from '@aws-sdk/client-s3';
 import {getSignedUrl} from '@aws-sdk/s3-request-presigner';
 const bucket=process.env.R2_BUCKET||'rovix-drive';
 const root='verdade-ativa/v1/';
 const client=new S3Client({region:'auto',endpoint:process.env.R2_ENDPOINT,credentials:{accessKeyId:process.env.R2_ACCESS_KEY_ID,secretAccessKey:process.env.R2_SECRET_ACCESS_KEY}});
 const sessions=new Map(),attempts=new Map();
+const tiktokConnectionKey = root + 'oauth/tiktok.json';
+let tiktokTransferActive = false;
+
+async function readStoredJson(key) {
+  try {
+    const object = await client.send(new GetObjectCommand({Bucket:bucket,Key:key}));
+    return {value:JSON.parse(await object.Body.transformToString()),etag:object.ETag};
+  } catch (error) {
+    if (error.$metadata?.httpStatusCode === 404) return null;
+    throw error;
+  }
+}
+
+async function saveTikTokConnection(credentials, secret, condition = {}) {
+  const iv = randomBytes(12);
+  const cipher = createCipheriv('aes-256-gcm',digest(secret),iv);
+  const encrypted = Buffer.concat([cipher.update(JSON.stringify({...credentials,received_at:Date.now()}),'utf8'),cipher.final()]);
+  const value = {iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:encrypted.toString('base64')};
+  await client.send(new PutObjectCommand({Bucket:bucket,Key:tiktokConnectionKey,Body:JSON.stringify(value),ContentType:'application/json',...condition}));
+}
+
+async function getTikTokCredentials(key, secret) {
+  const stored = await readStoredJson(tiktokConnectionKey);
+  if (!stored) return null;
+  const {iv,tag,data} = stored.value;
+  let credentials;
+  try {
+    const decipher = createDecipheriv('aes-256-gcm',digest(secret),Buffer.from(iv,'base64'));
+    decipher.setAuthTag(Buffer.from(tag,'base64'));
+    credentials = JSON.parse(Buffer.concat([decipher.update(Buffer.from(data,'base64')),decipher.final()]).toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (Date.now() + 60000 < credentials.received_at + credentials.expires_in * 1000) return credentials;
+  const response = await fetch('https://open.tiktokapis.com/v2/oauth/token/', {
+    method:'POST',
+    headers:{'Content-Type':'application/x-www-form-urlencoded'},
+    body:new URLSearchParams({client_key:key,client_secret:secret,grant_type:'refresh_token',refresh_token:credentials.refresh_token}),
+    signal:AbortSignal.timeout(15000)
+  });
+  if (response.status === 400 || response.status === 401) return null;
+  if (!response.ok) throw Error('Falha ao renovar a autorização TikTok');
+  const renewed = await response.json();
+  if (!renewed.access_token || renewed.open_id !== credentials.open_id) return null;
+  await saveTikTokConnection(renewed,secret,{IfMatch:stored.etag});
+  return renewed;
+}
+
+async function tiktokPost(path, accessToken, payload) {
+  const response = await fetch('https://open.tiktokapis.com/v2/post/publish/' + path, {
+    method:'POST',
+    headers:{Authorization:'Bearer '+accessToken,'Content-Type':'application/json'},
+    body:JSON.stringify(payload),
+    signal:AbortSignal.timeout(15000)
+  });
+  const result = await response.json();
+  const code = result.error?.code;
+  if (!response.ok || code !== 'ok' || !result.data) {
+    const reason = /^[a-z_]{1,80}$/.test(code || '') ? code : 'resposta_inesperada';
+    return {error:'TikTok: '+reason};
+  }
+  return {data:result.data};
+}
 const timer=setInterval(()=>{for(const m of [sessions,attempts])for(const [k,v] of m)if(v.until<Date.now())m.delete(k)},60000);timer.unref();
 async function list(prefix){let token,items=[];do{const page=await client.send(new ListObjectsV2Command({Bucket:bucket,Prefix:root+prefix,ContinuationToken:token}));items.push(...(page.Contents||[]));token=page.NextContinuationToken}while(token);return items}
 const day = 24 * 60 * 60 * 1000;
@@ -71,6 +134,52 @@ if (op.startsWith('tiktok/') && req.method === 'POST') {
   if (!key || !secret) return send(503, {error:'Configure as credenciais do aplicativo TikTok no Render.'});
   const redirect = 'https://rovixautomation.com.br/verdade-ativa/tiktok-retorno.html';
   const session = sessions.get(token);
+  if (op === 'tiktok/draft') {
+    const {videoId} = JSON.parse(await body(req,2048));
+    if (typeof videoId !== 'string' || !/^[a-f0-9-]{36}$/.test(videoId)) return send(400,{error:'Selecione um vídeo da biblioteca.'});
+    if (tiktokTransferActive) return send(409,{error:'Aguarde o término do envio atual.'});
+    tiktokTransferActive = true;
+    try {
+      const credentials = await getTikTokCredentials(key,secret);
+      if (!credentials || !credentials.scope?.split(/[ ,]+/).includes('video.upload')) {
+        return send(409,{error:'Abra Conexão e autorize o envio de rascunhos no TikTok.'});
+      }
+      const uploadKey = root + 'oauth/uploads/' + digest(credentials.open_id).toString('hex') + '/' + videoId + '.json';
+      const previous = await readStoredJson(uploadKey);
+      if (previous) {
+        const status = await tiktokPost('status/fetch/',credentials.access_token,{publish_id:previous.value.publishId});
+        if (status.error) return send(502,status);
+        if (status.data.status !== 'FAILED') return send(200,{status:status.data.status});
+      }
+
+      const [item] = await list('videos/'+videoId+'-');
+      if (!item) return send(404,{error:'Vídeo indisponível na biblioteca.'});
+      if (!item.Size || item.Size > 50 * 1024 * 1024) return send(400,{error:'O vídeo deve ter até 50 MB.'});
+      const media = await client.send(new GetObjectCommand({Bucket:bucket,Key:item.Key}));
+      const bytes = Buffer.from(await media.Body.transformToByteArray());
+      if (bytes.length !== item.Size || !['video/mp4','video/webm','video/quicktime'].includes(media.ContentType)) {
+        return send(400,{error:'Formato de vídeo não aceito pelo TikTok.'});
+      }
+      const init = await tiktokPost('inbox/video/init/',credentials.access_token,{
+        source_info:{source:'FILE_UPLOAD',video_size:bytes.length,chunk_size:bytes.length,total_chunk_count:1}
+      });
+      if (init.error) return send(502,init);
+      const {upload_url,publish_id} = init.data;
+      const uploadUrl = new URL(upload_url);
+      if (uploadUrl.origin !== 'https://open-upload.tiktokapis.com' || !publish_id) return send(502,{error:'O TikTok forneceu um endereço de envio inválido.'});
+      const condition = previous ? {IfMatch:previous.etag} : {IfNoneMatch:'*'};
+      await client.send(new PutObjectCommand({Bucket:bucket,Key:uploadKey,Body:JSON.stringify({publishId:publish_id}),ContentType:'application/json',...condition}));
+      const upload = await fetch(uploadUrl,{
+        method:'PUT',redirect:'error',body:bytes,
+        headers:{'Content-Type':media.ContentType,'Content-Length':String(bytes.length),'Content-Range':`bytes 0-${bytes.length-1}/${bytes.length}`},
+        signal:AbortSignal.timeout(45000)
+      });
+      if (!upload.ok) return send(502,{error:'O TikTok recusou o arquivo (HTTP '+upload.status+').'});
+      return send(200,{status:'PROCESSING_UPLOAD'});
+    } finally {
+      tiktokTransferActive = false;
+    }
+  }
   if (op === 'tiktok/start') {
     const state = randomBytes(32).toString('hex');
     session.oauth = {state, until:Date.now()+600000};
@@ -93,10 +202,7 @@ if (op.startsWith('tiktok/') && req.method === 'POST') {
       console.warn('verdade-tiktok token', response.status, reason, field || 'sem campo indicado', reference);
       return send(400,{error:'Falha ao concluir a conexão com o TikTok (' + reason + (field ? ', campo: ' + field : '') + ').' + (reference ? ' Referência: ' + reference : '')});
     }
-    const iv = randomBytes(12);
-    const cipher = createCipheriv('aes-256-gcm',digest(secret),iv);
-    const encrypted = Buffer.concat([cipher.update(JSON.stringify({...credentials,received_at:Date.now()}),'utf8'),cipher.final()]);
-    await client.send(new PutObjectCommand({Bucket:bucket,Key:root+'oauth/tiktok.json',Body:JSON.stringify({iv:iv.toString('base64'),tag:cipher.getAuthTag().toString('base64'),data:encrypted.toString('base64')}),ContentType:'application/json'}));
+    await saveTikTokConnection(credentials,secret);
     return send(200,{ok:true});
   }
 }
