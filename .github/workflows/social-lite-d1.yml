@@ -1,0 +1,29 @@
+name: Social Lite D1
+on:
+  push:
+    branches: [rovix-social-lite]
+    paths: ['.github/workflows/social-lite-d1.yml']
+permissions:
+  contents: read
+jobs:
+  provision:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Create dedicated database if absent
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -eu
+          api() { curl -fsS --max-time 30 -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' "$@"; }
+          base=https://api.cloudflare.com/client/v4
+          account=$(api "$base/accounts" | jq -er 'if .success and (.result|length)==1 then .result[0].id else error("Expected one account") end')
+          endpoint="$base/accounts/$account/d1/database"
+          list=$(api "$endpoint?name=rovix-social-lite")
+          id=$(echo "$list" | jq -r '.result[] | select(.name=="rovix-social-lite") | .uuid')
+          if [ -z "$id" ]; then
+            id=$(api -X POST "$endpoint" -d '{"name":"rovix-social-lite"}' | jq -er 'select(.success).result.uuid')
+          fi
+          api -X POST "$endpoint/$id/query" -d '{"sql":"CREATE TABLE IF NOT EXISTS lite_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)"}' | jq -e '.success and (.result | all(.success))' >/dev/null
+          api -X POST "$endpoint/$id/query" -d '{"sql":"SELECT 1 AS ready"}' | jq -e '.success and .result[0].results[0].ready == 1' >/dev/null
+          echo "Dedicated D1 database ready"
