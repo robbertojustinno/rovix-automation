@@ -4,8 +4,7 @@ on:
     branches: [rovix-social-lite]
     paths:
       - '.github/workflows/social-lite-cloudflare-deploy.yml'
-      - 'social-lite/worker.mjs'
-      - 'social-lite/wrangler.jsonc'
+      - 'social-lite/**'
       - 'public/social-lite/**'
   workflow_dispatch:
 permissions:
@@ -42,6 +41,18 @@ jobs:
           api "$root/r2/buckets/$bucket" | jq -e --arg name "$bucket" '.success and .result.name == $name' >/dev/null
           jq --arg database "$database" '.d1_databases[0].database_id = $database' social-lite/wrangler.jsonc > social-lite/wrangler.deploy.json
           echo "CLOUDFLARE_ACCOUNT_ID=$account" >> "$GITHUB_ENV"
+      - name: Initialize the pilot encryption key if absent
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -euo pipefail
+          url="https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/workers/scripts/rovix-social-lite/secrets"
+          api() { curl -fsS --max-time 30 -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" -H 'Content-Type: application/json' "$@"; }
+          current=$(api "$url" | jq -ec 'select(.success).result')
+          if ! jq -e 'any(.[]; .name == "LITE_DATA_KEY")' <<<"$current" >/dev/null; then
+            openssl rand -base64 32 | jq -Rs '{name:"LITE_DATA_KEY",type:"secret_text",text:rtrimstr("\n")}' |
+              api -X PUT "$url" -d @- | jq -e '.success' >/dev/null
+          fi
       - name: Deploy the isolated Worker
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
@@ -58,4 +69,11 @@ jobs:
           curl -fsS --retry 8 --retry-all-errors --retry-delay 5 --max-time 15 "$LITE_URL/api/health" | jq -e '.status == "ok"'
           curl -fsS --max-time 15 "$LITE_URL/" > "$RUNNER_TEMP/social-lite.html"
           grep -Fq '<title>ROVIX Social Lite</title>' "$RUNNER_TEMP/social-lite.html"
+          curl -fsS --max-time 15 "$LITE_URL/api/session" | jq -e '
+            (.configured | type == "boolean") and .authenticated == false and .connected == false'
           echo "$LITE_URL" >> "$GITHUB_STEP_SUMMARY"
+          if curl -fsS --max-time 15 "$LITE_URL/api/session" | jq -e '.configured' >/dev/null; then
+            echo "Instagram pilot configured" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Instagram app settings pending" >> "$GITHUB_STEP_SUMMARY"
+          fi

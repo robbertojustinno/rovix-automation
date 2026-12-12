@@ -1,0 +1,183 @@
+const statusNames = {
+  scheduled: 'Agendada',
+  publishing: 'Publicando',
+  published: 'Publicada',
+  cancelled: 'Cancelada',
+  failed: 'Falhou',
+  uncertain: 'Verificar no Instagram',
+};
+
+let pilotSession = {};
+let pendingId;
+let busy = false;
+let editingId;
+
+async function api(path, options) {
+  const response = await fetch(path, { cache: 'no-store', ...options });
+  if (response.status === 204) return null;
+  const data = await response.json().catch(() => null);
+  if (!response.ok || data === null) throw new Error(data?.error || 'O serviço está indisponível.');
+  return data;
+}
+
+function setFeedback(message) {
+  $('feedback').textContent = message;
+}
+
+async function refreshPosts() {
+  const posts = await api('/api/posts');
+  $('posts').replaceChildren();
+  if (!posts.length) {
+    const item = document.createElement('li');
+    item.textContent = 'Nenhuma publicação agendada.';
+    $('posts').append(item);
+  }
+  for (const post of posts) {
+    const item = document.createElement('li');
+    const date = new Date(post.scheduled_at * 1000).toLocaleString('pt-BR');
+    item.textContent = [date, statusNames[post.status], post.caption, post.last_error].filter(Boolean).join(' · ');
+    if (post.status === 'scheduled') {
+      const cancel = document.createElement('button');
+      cancel.type = 'button';
+      cancel.className = 'secondary';
+      cancel.textContent = 'Cancelar agendamento';
+      cancel.onclick = async () => {
+        cancel.disabled = true;
+        try {
+          await api('/api/posts/' + encodeURIComponent(post.id) + '/cancel', { method: 'POST' });
+          await refreshPosts();
+        } catch (error) {
+          setFeedback(error.message);
+          cancel.disabled = false;
+        }
+      };
+      if (post.attempts === 0 && pilotSession.connected) {
+        const edit = document.createElement('button');
+        edit.type = 'button';
+        edit.className = 'secondary';
+        edit.textContent = 'Editar';
+        edit.onclick = () => {
+          editingId = post.id;
+          $('editCaption').value = post.caption;
+          const time = new Date(post.scheduled_at * 1000);
+          const local = new Date(time.getTime() - time.getTimezoneOffset() * 60_000);
+          $('editTime').value = local.toISOString().slice(0, 16);
+          $('editFeedback').textContent = '';
+          $('editPost').hidden = false;
+          $('editCaption').focus();
+        };
+        item.append(' ', edit);
+      }
+      item.append(' ', cancel);
+    }
+    $('posts').append(item);
+  }
+}
+
+async function refreshSession() {
+  pilotSession = await api('/api/session');
+  const { configured, authenticated, connected, username } = pilotSession;
+  $('connection').textContent = connected ? 'Instagram · @' + username : 'Instagram · Desconectado';
+  $('connect').disabled = !configured;
+  $('connect').hidden = connected;
+  $('disconnect').hidden = !connected;
+  $('logout').hidden = !authenticated;
+  $('queue').hidden = !authenticated;
+  $('schedule').disabled = !connected || busy;
+  $('mode').textContent = !configured ? 'Piloto aguardando a configuração do app Instagram. Rascunhos locais estão disponíveis.' :
+    connected ? 'Conta conectada. As publicações são enviadas mesmo com o navegador fechado.' :
+      'Entre com a conta profissional autorizada para agendar.';
+  if (authenticated) await refreshPosts();
+}
+
+function getMedia() {
+  if (!file || !ready) return null;
+  if (!img) return file;
+  return new Promise(resolve => $('preview').toBlob(resolve, 'image/jpeg', 0.92));
+}
+
+$('post').addEventListener('input', () => { pendingId = undefined; });
+$('media').addEventListener('change', () => { pendingId = undefined; });
+$('post').onsubmit = async event => {
+  event.preventDefault();
+  if (!pilotSession.connected || busy) return;
+  const time = Math.floor(new Date($('date').value).getTime() / 1000);
+  if (!Number.isFinite(time) || time <= Date.now() / 1000) return setFeedback('Escolha um horário futuro.');
+  busy = true;
+  $('schedule').disabled = true;
+  setFeedback('Enviando a mídia e salvando o agendamento…');
+  try {
+    const media = await getMedia();
+    if (!media) throw new Error('Escolha e confira a mídia antes de agendar.');
+    if (media.size > 25 * 1024 * 1024) throw new Error('A mídia pode ter até 25 MB.');
+    pendingId ??= crypto.randomUUID();
+    const body = new FormData();
+    body.set('id', pendingId);
+    body.set('media', media, img ? 'foto.jpg' : file.name);
+    body.set('scheduled_at', String(time));
+    body.set('caption', $('caption').value);
+    await api('/api/posts', { method: 'POST', body });
+    pendingId = undefined;
+    $('post').reset();
+    $('media').onchange();
+    setFeedback('Publicação agendada no Instagram.');
+    await refreshPosts().catch(() => {});
+  } catch (error) {
+    setFeedback(error.message);
+  } finally {
+    busy = false;
+    $('schedule').disabled = !pilotSession.connected;
+  }
+};
+
+$('closeEditor').onclick = () => { $('editPost').hidden = true; };
+$('editPost').onsubmit = async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  button.disabled = true;
+  try {
+    await api('/api/posts/' + encodeURIComponent(editingId), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        caption: $('editCaption').value,
+        scheduled_at: Math.floor(new Date($('editTime').value).getTime() / 1000),
+      }),
+    });
+    $('editPost').hidden = true;
+    await refreshPosts();
+  } catch (error) {
+    $('editPost').hidden = false;
+    $('editFeedback').textContent = error.message;
+  } finally {
+    button.disabled = false;
+  }
+};
+
+$('connect').onclick = () => { location.href = '/api/instagram/login'; };
+$('disconnect').onclick = async () => {
+  if (!confirm('Desconectar o Instagram e cancelar as publicações agendadas desta conta?')) return;
+  try {
+    await api('/api/instagram/disconnect', { method: 'POST' });
+    await refreshSession();
+  } catch (error) {
+    setFeedback(error.message);
+  }
+};
+$('logout').onclick = async () => {
+  try {
+    await api('/api/logout', { method: 'POST' });
+    await refreshSession();
+  } catch (error) {
+    setFeedback(error.message);
+  }
+};
+$('refresh').onclick = () => refreshPosts().catch(error => setFeedback(error.message));
+
+const callback = new URL(location.href).searchParams.get('instagram');
+if (callback) {
+  setFeedback(callback === 'conta-fora-do-piloto' ? 'Esta conta não foi autorizada para o piloto.' :
+    'A conexão falhou. Confira a conta profissional e a autorização do app Instagram.');
+  history.replaceState(null, '', '/');
+}
+refreshSession().catch(error => { $('mode').textContent = error.message; });
