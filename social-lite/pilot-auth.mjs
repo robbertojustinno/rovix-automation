@@ -85,6 +85,9 @@ export async function instagramRequest(path, accessToken, body, provider = 'inst
     const error = new Error('Instagram rejeitou a solicitação');
     error.status = response.status;
     error.code = Number(result.error?.code);
+    const description = typeof result.error?.message === 'string' ? result.error.message : '';
+    error.rejectedAppCredentials = /client[_ ]secret|app(?:lication)?[_ ]secret|invalid (?:client|app(?:lication)?)(?:[_ ]id)?\b/i.test(description);
+    error.redirectMismatch = /redirect_uri|redirect uri/i.test(description);
     throw error;
   }
   return result;
@@ -116,17 +119,38 @@ async function connectionStep(reason, action) {
   }
 }
 
+async function exchangeUnifiedCode(env, code) {
+  const app = { client_id: env.META_APP_ID, client_secret: env.META_APP_SECRET.trim() };
+  const exchange = new URLSearchParams({ ...app, code, redirect_uri: callbackUrl(env) });
+  try {
+    const result = await instagramRequest('/oauth/access_token?' + exchange, null, null, 'unified');
+    if (typeof result.access_token === 'string' && result.access_token) return result.access_token;
+    throw new ConnectionError('meta-codigo');
+  } catch (error) {
+    if (error.rejectedAppCredentials || error.code === 101) throw new ConnectionError('meta-credencial');
+    if (error.redirectMismatch) throw new ConnectionError('meta-redirecionamento');
+    if (error.status >= 400 && error.status < 500 && error.status !== 429) {
+      // This server-side call distinguishes an invalid app secret from an invalid one-time code.
+      // The app access token is discarded and never returned, logged or stored.
+      const check = new URLSearchParams({ ...app, grant_type: 'client_credentials' });
+      let appToken;
+      try {
+        ({ access_token: appToken } = await instagramRequest('/oauth/access_token?' + check, null, null, 'unified'));
+      } catch (checkError) {
+        if (checkError.rejectedAppCredentials || checkError.code === 101) throw new ConnectionError('meta-credencial');
+      }
+      if (typeof appToken === 'string' && appToken) throw new ConnectionError('meta-codigo-rejeitado');
+    }
+    throw new ConnectionError('meta-codigo');
+  }
+}
+
 async function authorizeUnified(env, code) {
-  const exchange = new URLSearchParams({
-    client_id: env.META_APP_ID, client_secret: env.META_APP_SECRET, code, redirect_uri: callbackUrl(env),
-  });
-  const { access_token: accessToken } = await connectionStep('meta-codigo', () =>
-    instagramRequest('/oauth/access_token?' + exchange, null, null, 'unified'));
-  if (typeof accessToken !== 'string' || !accessToken) throw new ConnectionError('meta-codigo');
+  const accessToken = await exchangeUnifiedCode(env, code);
 
   const [debug, business, accounts] = await Promise.all([
     connectionStep('meta-token', () => instagramRequest('/debug_token?' + new URLSearchParams({ input_token: accessToken }),
-      env.META_APP_ID + '|' + env.META_APP_SECRET, null, 'unified')),
+      env.META_APP_ID + '|' + env.META_APP_SECRET.trim(), null, 'unified')),
     connectionStep('meta-portfolio', () => instagramRequest('/me?fields=client_business_id', accessToken, null, 'unified')),
     connectionStep('meta-contas', () => instagramRequest(
       '/me/assigned_instagram_accounts?fields=id,username&limit=100', accessToken, null, 'unified')),

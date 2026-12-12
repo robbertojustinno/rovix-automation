@@ -202,3 +202,31 @@ test('Unified Login uses the authorized Instagram asset and publishes on the Met
   assert.equal(post.status, 'published');
   assert.equal(post.provider_media_id, '700');
 });
+
+test('failed code exchange checks the app credential without exposing provider data', async t => {
+  const env = makeEnv();
+  Object.assign(env, { META_APP_ID: '100', META_APP_SECRET: '  meta-secret  ', META_CONFIG_ID: '200' });
+  t.after(() => env.sqlite.close());
+  let validSecret = false;
+  t.mock.method(globalThis, 'fetch', async target => {
+    const url = new URL(target);
+    assert.equal(url.hostname, 'graph.facebook.com');
+    assert.equal(url.searchParams.get('client_secret'), 'meta-secret');
+    if (url.searchParams.has('code')) {
+      return Response.json({ error: { code: 100, message: 'Invalid verification code format' } }, { status: 400 });
+    }
+    assert.equal(url.searchParams.get('grant_type'), 'client_credentials');
+    return validSecret ? Response.json({ access_token: 'private-app-token' }) :
+      Response.json({ error: { code: 1, message: 'Error validating client secret' } }, { status: 400 });
+  });
+  for (const [secretAccepted, reason] of [[false, 'meta-credencial'], [true, 'meta-codigo-rejeitado']]) {
+    validSecret = secretAccepted;
+    const start = await worker.fetch(new Request(origin + '/api/instagram/login'), env);
+    const state = new URL(start.headers.get('Location')).searchParams.get('state');
+    const cookie = start.headers.getSetCookie()[0].split(';')[0];
+    const request = new Request(origin + '/api/instagram/callback?code=invalid&state=' + state, { headers: { Cookie: cookie } });
+    const result = await worker.fetch(request, env);
+    assert.equal(result.headers.get('Location'), '/?instagram=' + reason);
+    assert.equal(result.headers.getSetCookie().some(value => value.includes('private-app-token')), false);
+  }
+});
