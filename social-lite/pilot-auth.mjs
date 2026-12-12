@@ -6,10 +6,21 @@ const sessionCookie = '__Host-lite-session';
 const stateCookie = '__Host-lite-oauth';
 
 export const epoch = () => Math.floor(Date.now() / 1000);
-export const instagramBase = 'https://graph.instagram.com/v27.0';
+const instagramBase = 'https://graph.instagram.com/v27.0';
+const facebookBase = 'https://graph.facebook.com/v27.0';
+const unifiedPrefix = 'unified:';
+
+function usesUnifiedLogin(env) {
+  return Boolean(env.META_APP_ID && env.META_APP_SECRET && env.META_CONFIG_ID);
+}
+
+function usesInstagramLogin(env) {
+  return Boolean(env.META_IG_APP_ID && env.META_IG_APP_SECRET);
+}
 
 export function isConfigured(env) {
-  return Boolean(env.LITE_DATA_KEY && env.META_IG_APP_ID && env.META_IG_APP_SECRET && env.LITE_PILOT_USERNAME);
+  return Boolean(env.LITE_DATA_KEY && env.LITE_PILOT_USERNAME &&
+    (usesUnifiedLogin(env) || usesInstagramLogin(env)));
 }
 
 function callbackUrl(env) {
@@ -38,13 +49,31 @@ function redirect(url, cookies) {
 
 export function startInstagram(env) {
   const state = createState();
-  const location = authorizationUrl({ clientId: env.META_IG_APP_ID, redirectUri: callbackUrl(env), state });
-  return redirect(location, [cookie(stateCookie, state, 600)]);
+  if (!usesUnifiedLogin(env)) {
+    const location = authorizationUrl({ clientId: env.META_IG_APP_ID, redirectUri: callbackUrl(env), state });
+    return redirect(location, [cookie(stateCookie, state, 600)]);
+  }
+  const location = new URL('https://www.facebook.com/dialog/oauth');
+  location.search = new URLSearchParams({
+    client_id: env.META_APP_ID,
+    config_id: env.META_CONFIG_ID,
+    redirect_uri: callbackUrl(env),
+    response_type: 'code',
+    prompt: 'login',
+    state,
+  });
+  return redirect(location.href, [cookie(stateCookie, state, 600)]);
 }
 
-export async function instagramRequest(path, accessToken, body) {
-  const headers = { Authorization: 'Bearer ' + accessToken };
-  const response = await fetch(instagramBase + path, {
+export function readProviderToken(account, key) {
+  const token = decryptToken(account.encrypted_token, key, account.user_id);
+  return token.startsWith(unifiedPrefix) ? JSON.parse(token.slice(unifiedPrefix.length)) : { token, provider: 'instagram' };
+}
+
+export async function instagramRequest(path, accessToken, body, provider = 'instagram') {
+  const base = provider === 'unified' ? facebookBase : instagramBase;
+  const headers = accessToken ? { Authorization: 'Bearer ' + accessToken } : {};
+  const response = await fetch(base + path, {
     headers,
     method: body ? 'POST' : 'GET',
     body: body && new URLSearchParams(body),
@@ -72,6 +101,54 @@ async function extendToken(accessToken, clientSecret) {
   return { token: result.access_token, expiry: epoch() + result.expires_in };
 }
 
+async function authorizeUnified(env, code) {
+  if (!code) throw new Error('Código ausente');
+  const exchange = new URLSearchParams({
+    client_id: env.META_APP_ID, client_secret: env.META_APP_SECRET, code, redirect_uri: callbackUrl(env),
+  });
+  const { access_token: accessToken } = await instagramRequest('/oauth/access_token?' + exchange, null, null, 'unified');
+  if (typeof accessToken !== 'string' || !accessToken) throw new Error('Autorização inválida');
+
+  const [debug, business, accounts] = await Promise.all([
+    instagramRequest('/debug_token?' + new URLSearchParams({ input_token: accessToken }),
+      env.META_APP_ID + '|' + env.META_APP_SECRET, null, 'unified'),
+    instagramRequest('/me?fields=client_business_id', accessToken, null, 'unified'),
+    instagramRequest('/me/assigned_instagram_accounts?fields=id,username&limit=100', accessToken, null, 'unified'),
+  ]);
+  const info = debug.data;
+  const expiry = minimumExpiry(info?.expires_at, info?.data_access_expires_at);
+  if (info?.is_valid !== true || String(info.app_id) !== env.META_APP_ID || expiry <= epoch() ||
+      !Array.isArray(info.scopes) || !info.scopes.includes('instagram_basic') || !info.scopes.includes('instagram_content_publish') ||
+      !/^\d+$/.test(String(business.client_business_id))) {
+    throw new Error('A Meta não liberou uma autorização de publicação válida');
+  }
+  const profile = accounts.data?.find(account => account.username?.toLowerCase() === env.LITE_PILOT_USERNAME.toLowerCase());
+  const token = unifiedPrefix + JSON.stringify({
+    provider: 'unified',
+    token: accessToken,
+    businessId: String(business.client_business_id),
+    configId: env.META_CONFIG_ID,
+  });
+  return { token, expiry, username: profile?.username, externalId: String(profile?.id ?? '') };
+}
+
+function minimumExpiry(...values) {
+  const deadlines = values.filter(value => Number.isSafeInteger(value) && value > 0);
+  return deadlines.length ? Math.min(...deadlines) : 0;
+}
+
+async function authorizeInstagram(env, code) {
+  const short = await exchangeCode({
+    clientId: env.META_IG_APP_ID,
+    clientSecret: env.META_IG_APP_SECRET,
+    redirectUri: callbackUrl(env),
+    code,
+  });
+  const result = await extendToken(short.accessToken, env.META_IG_APP_SECRET);
+  const profile = await instagramRequest('/me?fields=user_id,username', result.token);
+  return { ...result, username: profile.username, externalId: String(profile.user_id ?? short.userId) };
+}
+
 export async function refreshPilotAuthorization(env) {
   if (!isConfigured(env)) return;
   const now = epoch();
@@ -81,10 +158,9 @@ export async function refreshPilotAuthorization(env) {
   if (!account) return;
 
   const url = new URL('https://graph.instagram.com/refresh_access_token');
-  url.search = new URLSearchParams({
-    grant_type: 'ig_refresh_token',
-    access_token: decryptToken(account.encrypted_token, env.LITE_DATA_KEY, account.user_id),
-  });
+  const authorization = readProviderToken(account, env.LITE_DATA_KEY);
+  if (authorization.provider !== 'instagram') return;
+  url.search = new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: authorization.token });
   const response = await fetch(url, { signal: AbortSignal.timeout(8000), redirect: 'error' });
   const result = await response.json();
   if (!response.ok || typeof result.access_token !== 'string' || !Number.isFinite(result.expires_in)) return;
@@ -100,16 +176,10 @@ export async function finishInstagram(request, env) {
     if (!isConfigured(env) || !verifyState(cookieValue(request, stateCookie), credentials.get('state'))) {
       throw new Error('Sessão OAuth inválida');
     }
-    const short = await exchangeCode({
-      clientId: env.META_IG_APP_ID,
-      clientSecret: env.META_IG_APP_SECRET,
-      redirectUri: callbackUrl(env),
-      code: credentials.get('code'),
-    });
-    const { token, expiry } = await extendToken(short.accessToken, env.META_IG_APP_SECRET);
-    const profile = await instagramRequest('/me?fields=user_id,username', token);
-    const externalId = String(profile.user_id ?? short.userId);
-    if (!/^\d+$/.test(externalId) || profile.username?.toLowerCase() !== env.LITE_PILOT_USERNAME.toLowerCase()) {
+    const code = credentials.get('code');
+    const { token, expiry, username, externalId } = usesUnifiedLogin(env) ?
+      await authorizeUnified(env, code) : await authorizeInstagram(env, code);
+    if (!/^\d+$/.test(externalId) || username?.toLowerCase() !== env.LITE_PILOT_USERNAME.toLowerCase()) {
       return redirect('/?instagram=conta-fora-do-piloto', [clear]);
     }
 

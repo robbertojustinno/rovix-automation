@@ -137,3 +137,68 @@ test('authorized pilot can schedule once and an uncertain send is never repeated
   assert.equal(post.caption, 'Legenda revisada');
   assert.equal(env.sqlite.prepare('SELECT count(*) AS n FROM lite_posts').get().n, 1);
 });
+
+test('Unified Login uses the authorized Instagram asset and publishes on the Meta Graph host', async t => {
+  const env = makeEnv();
+  Object.assign(env, { META_APP_ID: '100', META_APP_SECRET: 'meta-secret', META_CONFIG_ID: '200' });
+  t.after(() => env.sqlite.close());
+  let publishingAllowed = false;
+  let sends = 0;
+  const expires = Math.floor(Date.now() / 1000) + 86400;
+  t.mock.method(globalThis, 'fetch', async (target, options) => {
+    const url = new URL(target);
+    assert.equal(url.hostname, 'graph.facebook.com');
+    if (url.pathname.endsWith('/oauth/access_token')) {
+      assert.equal(url.searchParams.get('redirect_uri'), origin + '/api/instagram/callback');
+      return Response.json({ access_token: 'unified-test-token' });
+    }
+    if (url.pathname.endsWith('/debug_token')) {
+      assert.equal(options.headers.Authorization, 'Bearer 100|meta-secret');
+      const scopes = ['instagram_basic'];
+      if (publishingAllowed) scopes.push('instagram_content_publish');
+      return Response.json({ data: { is_valid: true, app_id: '100', expires_at: expires, scopes } });
+    }
+    if (url.pathname.endsWith('/me')) return Response.json({ client_business_id: '300' });
+    if (url.pathname.endsWith('/assigned_instagram_accounts')) {
+      return Response.json({ data: [{ id: '400', username: 'another_account' }, { id: '500', username: 'test_account' }] });
+    }
+    if (url.pathname.endsWith('/500/media')) return Response.json({ id: '600' });
+    if (url.pathname.endsWith('/600')) return Response.json({ status_code: 'FINISHED' });
+    if (url.pathname.endsWith('/500/media_publish')) {
+      assert.equal(options.body.get('creation_id'), '600');
+      sends++;
+      return Response.json({ id: '700' });
+    }
+    throw new Error('Unexpected provider request');
+  });
+  async function login() {
+    const start = await worker.fetch(new Request(origin + '/api/instagram/login'), env);
+    const location = new URL(start.headers.get('Location'));
+    assert.equal(location.hostname, 'www.facebook.com');
+    assert.equal(location.searchParams.get('config_id'), '200');
+    const cookie = start.headers.getSetCookie()[0].split(';')[0];
+    const callback = origin + '/api/instagram/callback?code=code&state=' + location.searchParams.get('state');
+    return worker.fetch(new Request(callback, { headers: { Cookie: cookie } }), env);
+  }
+  assert.equal((await login()).headers.get('Location'), '/?instagram=falha');
+  publishingAllowed = true;
+  const result = await login();
+  assert.equal(result.headers.get('Location'), '/');
+  const account = env.sqlite.prepare('SELECT * FROM lite_accounts').get();
+  assert.equal(account.external_id, '500');
+  assert.equal(account.expires_at, expires);
+  assert.equal(account.encrypted_token.includes('unified-test-token'), false);
+
+  const media = crypto.randomUUID();
+  env.sqlite.prepare("INSERT INTO lite_media VALUES (?,?,?,'image/jpeg',6)").run(media, account.user_id, media);
+  env.sqlite.prepare(`INSERT INTO lite_posts(id,user_id,account_id,media_id,scheduled_at,status)
+    VALUES (?,?,?,?,unixepoch()-1,'scheduled')`).run(crypto.randomUUID(), account.user_id, account.id, media);
+  await worker.scheduled({}, env);
+  env.sqlite.exec('UPDATE lite_posts SET retry_at=unixepoch()-1');
+  await worker.scheduled({}, env);
+  await worker.scheduled({}, env);
+  assert.equal(sends, 1);
+  const post = env.sqlite.prepare('SELECT status,provider_media_id FROM lite_posts').get();
+  assert.equal(post.status, 'published');
+  assert.equal(post.provider_media_id, '700');
+});

@@ -1,5 +1,4 @@
-import { decryptToken } from './oauth.mjs';
-import { epoch, instagramRequest, temporaryMediaUrl } from './pilot-auth.mjs';
+import { epoch, instagramRequest, readProviderToken, temporaryMediaUrl } from './pilot-auth.mjs';
 
 const maxAttempts = 20;
 
@@ -34,19 +33,19 @@ async function publish(env, post, now) {
     return { status: 'failed', message: 'Reconecte o Instagram e agende novamente.' };
   }
 
-  const token = decryptToken(row.encrypted_token, env.LITE_DATA_KEY, post.user_id);
+  const { token, provider } = readProviderToken({ ...row, user_id: post.user_id }, env.LITE_DATA_KEY);
   const profile = '/' + row.external_id;
   if (!post.provider_container_id) {
     const url = temporaryMediaUrl(env, row.object_key);
     const payload = row.mime_type === 'video/mp4' ? { media_type: 'REELS', video_url: url } : { image_url: url };
-    const result = await instagramRequest(profile + '/media', token, { ...payload, caption: post.caption });
+    const result = await instagramRequest(profile + '/media', token, { ...payload, caption: post.caption }, provider);
     if (!validId(result.id)) throw new Error('Container inválido');
     return waitForInstagram(post, now, String(result.id));
   }
 
   const container = post.provider_container_id;
   if (!validId(container)) throw new Error('Container inválido');
-  const current = await instagramRequest('/' + container + '?fields=status_code', token);
+  const current = await instagramRequest('/' + container + '?fields=status_code', token, null, provider);
   if (current.status_code === 'PUBLISHED') return { status: 'published' };
   if (current.status_code === 'ERROR' || current.status_code === 'EXPIRED') {
     return { status: 'failed', message: 'O Instagram recusou a mídia ou encerrou o processamento.' };
@@ -54,7 +53,7 @@ async function publish(env, post, now) {
   if (current.status_code !== 'FINISHED') return waitForInstagram(post, now, container);
 
   try {
-    const result = await instagramRequest(profile + '/media_publish', token, { creation_id: container });
+    const result = await instagramRequest(profile + '/media_publish', token, { creation_id: container }, provider);
     if (!validId(result.id)) throw new Error('Publicação sem confirmação');
     return { status: 'published', published: String(result.id) };
   } catch {

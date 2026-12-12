@@ -4,9 +4,10 @@
   "compatibility_date": "2026-01-01",
   "workers_dev": true,
   "preview_urls": false,
+  "keep_vars": true,
   "compatibility_flags": ["nodejs_compat"],
   "triggers": { "crons": ["* * * * *", "0 10 * * *"] },
-  "vars": { "PUBLIC_ORIGIN": "https://rovix-social-lite.robbertojustinno.workers.dev" },
+  "vars": { "PUBLIC_ORIGIN": "https://rovix-social-lite.robbertojustinno.workers.dev", "META_APP_ID": "3256912677840283" },
   "assets": {
     "directory": "../public/social-lite",
     "binding": "ASSETS",
