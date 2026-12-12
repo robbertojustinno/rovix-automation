@@ -92,7 +92,7 @@ test('authorized pilot can schedule once and an uncertain send is never repeated
   const state = login.searchParams.get('state');
   const authCookie = start.headers.getSetCookie()[0].split(';')[0];
   const invalid = await client('/api/instagram/callback?code=code&state=wrong', { headers: { Cookie: authCookie } });
-  assert.equal(invalid.headers.get('Location'), '/?instagram=falha');
+  assert.equal(invalid.headers.get('Location'), '/?instagram=sessao');
   const accepted = await client('/api/instagram/callback?code=code&state=' + state, { headers: { Cookie: authCookie } });
   const sessionCookie = accepted.headers.getSetCookie().find(value => value.startsWith('__Host-lite-session=')).split(';')[0];
   const headers = { Cookie: sessionCookie, Origin: origin };
@@ -180,7 +180,7 @@ test('Unified Login uses the authorized Instagram asset and publishes on the Met
     const callback = origin + '/api/instagram/callback?code=code&state=' + location.searchParams.get('state');
     return worker.fetch(new Request(callback, { headers: { Cookie: cookie } }), env);
   }
-  assert.equal((await login()).headers.get('Location'), '/?instagram=falha');
+  assert.equal((await login()).headers.get('Location'), '/?instagram=meta-permissoes');
   publishingAllowed = true;
   const result = await login();
   assert.equal(result.headers.get('Location'), '/');

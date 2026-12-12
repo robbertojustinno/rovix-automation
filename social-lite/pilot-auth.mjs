@@ -101,28 +101,50 @@ async function extendToken(accessToken, clientSecret) {
   return { token: result.access_token, expiry: epoch() + result.expires_in };
 }
 
+class ConnectionError extends Error {
+  constructor(reason) {
+    super(reason);
+    this.reason = reason;
+  }
+}
+
+async function connectionStep(reason, action) {
+  try {
+    return await action();
+  } catch {
+    throw new ConnectionError(reason);
+  }
+}
+
 async function authorizeUnified(env, code) {
-  if (!code) throw new Error('Código ausente');
   const exchange = new URLSearchParams({
     client_id: env.META_APP_ID, client_secret: env.META_APP_SECRET, code, redirect_uri: callbackUrl(env),
   });
-  const { access_token: accessToken } = await instagramRequest('/oauth/access_token?' + exchange, null, null, 'unified');
-  if (typeof accessToken !== 'string' || !accessToken) throw new Error('Autorização inválida');
+  const { access_token: accessToken } = await connectionStep('meta-codigo', () =>
+    instagramRequest('/oauth/access_token?' + exchange, null, null, 'unified'));
+  if (typeof accessToken !== 'string' || !accessToken) throw new ConnectionError('meta-codigo');
 
   const [debug, business, accounts] = await Promise.all([
-    instagramRequest('/debug_token?' + new URLSearchParams({ input_token: accessToken }),
-      env.META_APP_ID + '|' + env.META_APP_SECRET, null, 'unified'),
-    instagramRequest('/me?fields=client_business_id', accessToken, null, 'unified'),
-    instagramRequest('/me/assigned_instagram_accounts?fields=id,username&limit=100', accessToken, null, 'unified'),
+    connectionStep('meta-token', () => instagramRequest('/debug_token?' + new URLSearchParams({ input_token: accessToken }),
+      env.META_APP_ID + '|' + env.META_APP_SECRET, null, 'unified')),
+    connectionStep('meta-portfolio', () => instagramRequest('/me?fields=client_business_id', accessToken, null, 'unified')),
+    connectionStep('meta-contas', () => instagramRequest(
+      '/me/assigned_instagram_accounts?fields=id,username&limit=100', accessToken, null, 'unified')),
   ]);
   const info = debug.data;
   const expiry = minimumExpiry(info?.expires_at, info?.data_access_expires_at);
-  if (info?.is_valid !== true || String(info.app_id) !== env.META_APP_ID || expiry <= epoch() ||
-      !Array.isArray(info.scopes) || !info.scopes.includes('instagram_basic') || !info.scopes.includes('instagram_content_publish') ||
-      !/^\d+$/.test(String(business.client_business_id))) {
-    throw new Error('A Meta não liberou uma autorização de publicação válida');
+  if (info?.is_valid !== true || String(info.app_id) !== env.META_APP_ID) throw new ConnectionError('meta-token');
+  if (expiry <= epoch()) throw new ConnectionError('meta-validade');
+  const permissions = new Set([
+    ...(Array.isArray(info.scopes) ? info.scopes : []),
+    ...(Array.isArray(info.granular_scopes) ? info.granular_scopes.map(item => item.scope) : []),
+  ]);
+  if (!permissions.has('instagram_basic') || !permissions.has('instagram_content_publish')) {
+    throw new ConnectionError('meta-permissoes');
   }
-  const profile = accounts.data?.find(account => account.username?.toLowerCase() === env.LITE_PILOT_USERNAME.toLowerCase());
+  if (!/^\d+$/.test(String(business.client_business_id))) throw new ConnectionError('meta-portfolio');
+  if (!Array.isArray(accounts.data)) throw new ConnectionError('meta-contas');
+  const profile = accounts.data.find(account => account.username?.toLowerCase() === env.LITE_PILOT_USERNAME.toLowerCase());
   const token = unifiedPrefix + JSON.stringify({
     provider: 'unified',
     token: accessToken,
@@ -172,13 +194,15 @@ export async function refreshPilotAuthorization(env) {
 export async function finishInstagram(request, env) {
   const credentials = new URL(request.url).searchParams;
   const clear = cookie(stateCookie, '', 0);
+  const fail = reason => redirect('/?instagram=' + reason, [clear]);
   try {
-    if (!isConfigured(env) || !verifyState(cookieValue(request, stateCookie), credentials.get('state'))) {
-      throw new Error('Sessão OAuth inválida');
-    }
+    if (!verifyState(cookieValue(request, stateCookie), credentials.get('state'))) return fail('sessao');
+    if (!isConfigured(env)) return fail('configuracao');
+    if (credentials.has('error')) return fail(credentials.get('error') === 'access_denied' ? 'negado' : 'meta-retorno');
     const code = credentials.get('code');
+    if (!code) return fail('meta-retorno');
     const { token, expiry, username, externalId } = usesUnifiedLogin(env) ?
-      await authorizeUnified(env, code) : await authorizeInstagram(env, code);
+      await authorizeUnified(env, code) : await connectionStep('meta-codigo', () => authorizeInstagram(env, code));
     if (!/^\d+$/.test(externalId) || username?.toLowerCase() !== env.LITE_PILOT_USERNAME.toLowerCase()) {
       return redirect('/?instagram=conta-fora-do-piloto', [clear]);
     }
@@ -198,8 +222,8 @@ export async function finishInstagram(request, env) {
         .bind(digest(session), userId, epoch() + sessionTime),
     ]);
     return redirect('/', [clear, cookie(sessionCookie, session, sessionTime)]);
-  } catch {
-    return redirect('/?instagram=falha', [clear]);
+  } catch (error) {
+    return fail(error instanceof ConnectionError ? error.reason : 'sessao-local');
   }
 }
 

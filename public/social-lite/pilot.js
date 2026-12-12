@@ -175,9 +175,24 @@ $('logout').onclick = async () => {
 $('refresh').onclick = () => refreshPosts().catch(error => setFeedback(error.message));
 
 const callback = new URL(location.href).searchParams.get('instagram');
-if (callback) {
-  setFeedback(callback === 'conta-fora-do-piloto' ? 'Esta conta não foi autorizada para o piloto.' :
-    'A conexão falhou. Confira a conta profissional e a autorização do app Instagram.');
-  history.replaceState(null, '', '/');
+const connectionMessages = {
+  sessao: 'A sessão de conexão expirou ou não voltou no mesmo navegador. Clique em Conectar Instagram e conclua a operação na mesma janela.',
+  configuracao: 'A configuração do app na Meta está indisponível.',
+  negado: 'A Meta informou que o acesso foi negado ou cancelado.',
+  'meta-retorno': 'A Meta retornou sem um código de autorização.',
+  'meta-codigo': 'A Meta não aceitou a troca do código de autorização.',
+  'meta-token': 'O Social Lite não conseguiu validar o token emitido pela Meta.',
+  'meta-validade': 'O token da Meta não informou uma validade futura.',
+  'meta-permissoes': 'O token da Meta não incluiu as permissões de perfil e publicação.',
+  'meta-portfolio': 'A Meta não retornou o portfólio empresarial selecionado.',
+  'meta-contas': 'A Meta não retornou a lista de contas compartilhadas.',
+  'conta-fora-do-piloto': 'A conta profissional selecionada não corresponde à conta do piloto.',
+  'sessao-local': 'A conexão não foi gravada no Social Lite.',
+};
+if (callback && Object.hasOwn(connectionMessages, callback)) {
+  const feedback = $('connectionFeedback');
+  feedback.textContent = connectionMessages[callback];
+  feedback.hidden = false;
 }
+if (callback) history.replaceState(null, '', '/');
 refreshSession().catch(error => { $('mode').textContent = error.message; });
