@@ -1,0 +1,27 @@
+name: Social Lite schema
+on:
+  push:
+    branches: [rovix-social-lite]
+    paths: ['.github/workflows/social-lite-schema.yml','social-lite/d1.sql']
+permissions:
+  contents: read
+jobs:
+  migrate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - name: Apply schema
+        env:
+          CF_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+        run: |
+          set -eu
+          api() { curl -fsS --max-time 30 -H "Authorization: Bearer $CF_TOKEN" -H 'Content-Type: application/json' "$@"; }
+          base=https://api.cloudflare.com/client/v4
+          account=$(api "$base/accounts" | jq -er 'if .success and (.result|length)==1 then .result[0].id else error("Expected one account") end')
+          endpoint="$base/accounts/$account/d1/database"
+          id=$(api "$endpoint?name=rovix-social-lite" | jq -er '.result[] | select(.name=="rovix-social-lite") | .uuid')
+          jq -Rs '{sql:.}' social-lite/d1.sql > /tmp/lite-schema.json
+          api -X POST "$endpoint/$id/query" -d @/tmp/lite-schema.json | jq -e '.success and (.result|all(.success))' >/dev/null
+          api -X POST "$endpoint/$id/query" -d '{"sql":"SELECT count(*) AS total FROM sqlite_master WHERE type=\u0027table\u0027 AND name IN (\u0027lite_users\u0027,\u0027lite_sessions\u0027,\u0027lite_oauth_states\u0027,\u0027lite_accounts\u0027,\u0027lite_media\u0027,\u0027lite_posts\u0027)"}' | jq -e '.success and .result[0].results[0].total==6' >/dev/null
+          echo "Six application tables verified"
