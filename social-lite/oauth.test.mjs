@@ -1,0 +1,8 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {createState,verifyState,authorizationUrl,exchangeCode,encryptToken,decryptToken} from './oauth.mjs';
+test('state is unpredictable and validated',()=>{const a=createState(),b=createState();assert.notEqual(a,b);assert.equal(verifyState(a,a),true);assert.equal(verifyState(a,b),false);assert.equal(verifyState(a,null),false)});
+test('authorization uses official endpoint and required scope',()=>{const u=new URL(authorizationUrl({clientId:'test',redirectUri:'https://example.com/callback',state:createState()}));assert.equal(u.hostname,'www.instagram.com');assert.ok(u.searchParams.get('scope').includes('instagram_business_content_publish'));assert.throws(()=>authorizationUrl({clientId:'test',redirectUri:'http://example.com',state:'x'}))});
+test('tokens cannot be decrypted by a different tenant',()=>{const key=randomBytes(32).toString('base64');const value=encryptToken('sample',key,'tenant-a');assert.equal(decryptToken(value,key,'tenant-a'),'sample');assert.throws(()=>decryptToken(value,key,'tenant-b'));assert.notEqual(value,encryptToken('sample',key,'tenant-a'))});
+test('code exchange does not expose provider errors',async()=>{const cfg={clientId:'test',clientSecret:'test',redirectUri:'https://example.com/callback',code:'test'};assert.deepEqual(await exchangeCode({...cfg,fetcher:async()=>({ok:true,json:async()=>({access_token:'sample',user_id:'123'})})}),{accessToken:'sample',userId:'123'});await assert.rejects(exchangeCode({...cfg,fetcher:async()=>({ok:false})}),/Não foi possível/)});
