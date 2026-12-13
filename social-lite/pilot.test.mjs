@@ -10,6 +10,7 @@ const schema = readFileSync(new URL('./d1.sql', import.meta.url), 'utf8');
 function makeEnv() {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec(schema);
+  sqlite.exec(readFileSync(new URL('./onboarding.sql', import.meta.url), 'utf8'));
   const statements = {
     prepare(sql) {
       const statement = sqlite.prepare(sql);
@@ -229,4 +230,73 @@ test('failed code exchange checks the app credential without exposing provider d
     assert.equal(result.headers.get('Location'), '/?instagram=' + reason);
     assert.equal(result.headers.getSetCookie().some(value => value.includes('private-app-token')), false);
   }
+});
+
+test('self-service connects new profiles and isolates scheduled posts per Instagram account', async t => {
+  const env = makeEnv();
+  delete env.LITE_PILOT_USERNAME;
+  Object.assign(env, { META_APP_ID: '100', META_APP_SECRET: 'meta-secret', META_CONFIG_ID: '200', LITE_SELF_SERVICE: 'true' });
+  t.after(() => env.sqlite.close());
+  const expiry = Math.floor(Date.now() / 1000) + 86400;
+  const profile = (id, username) => ({ id, username });
+  t.mock.method(globalThis, 'fetch', async (target, options) => {
+    const url = new URL(target);
+    if (url.pathname.endsWith('/oauth/access_token')) return Response.json({ access_token: url.searchParams.get('code') });
+    if (url.pathname.endsWith('/debug_token')) {
+      return Response.json({ data: { app_id: '100', is_valid: true, expires_at: expiry,
+        scopes: ['instagram_basic', 'instagram_content_publish'] } });
+    }
+    if (url.pathname.endsWith('/me')) return Response.json({ client_business_id: '300' });
+    assert.ok(url.pathname.endsWith('/assigned_instagram_accounts'));
+    const accounts = options.headers.Authorization === 'Bearer first-authorization' ?
+      [profile('401', 'first_shop')] : [profile('502', 'second_shop'), profile('503', 'third_shop')];
+    return Response.json({ data: accounts });
+  });
+  const client = (path, init) => worker.fetch(new Request(origin + path, init), env);
+  const value = (response, name) => response.headers.getSetCookie()
+    .find(cookie => cookie.startsWith(name + '='))?.split(';')[0];
+  async function connect(code) {
+    const start = await client('/api/instagram/login');
+    const state = new URL(start.headers.get('Location')).searchParams.get('state');
+    const headers = { Cookie: value(start, '__Host-lite-oauth') };
+    return client('/api/instagram/callback?code=' + code + '&state=' + state, { headers });
+  }
+  const first = await connect('first-authorization');
+  const firstCookie = value(first, '__Host-lite-session');
+  const second = await connect('second-authorization');
+  const pending = value(second, '__Host-lite-selection');
+  assert.ok(pending);
+  assert.equal((await (await client('/api/instagram/selection')).json()).length, 0);
+  const selection = await (await client('/api/instagram/selection', { headers: { Cookie: pending } })).json();
+  assert.deepEqual(selection, [{ externalId: '502', username: 'second_shop' }, { externalId: '503', username: 'third_shop' }]);
+
+  const select = id => client('/api/instagram/selection', {
+    method: 'POST',
+    headers: { Cookie: pending, Origin: origin },
+    body: new URLSearchParams({ account: id }),
+  });
+  const confirmed = await select('502');
+  const secondCookie = value(confirmed, '__Host-lite-session');
+  assert.ok(secondCookie);
+  assert.equal((await select('503')).headers.get('Location'), '/?instagram=selecao-expirada');
+
+  const session = async cookie => (await client('/api/session', { headers: { Cookie: cookie } })).json();
+  assert.equal((await session(firstCookie)).username, 'first_shop');
+  assert.equal((await session(secondCookie)).username, 'second_shop');
+
+  const media = crypto.randomUUID();
+  const post = crypto.randomUUID();
+  const form = new FormData();
+  form.set('id', post);
+  form.set('caption', 'Agendamento da primeira conta');
+  form.set('scheduled_at', String(Math.floor(Date.now() / 1000) + 120));
+  form.set('media', new Blob([Uint8Array.of(255, 216, 255, 4, 5)], { type: 'image/jpeg' }), media + '.jpg');
+  const created = await client('/api/posts', { method: 'POST', headers: { Origin: origin, Cookie: firstCookie }, body: form });
+  assert.equal(created.status, 201);
+  assert.deepEqual(await (await client('/api/posts', { headers: { Cookie: secondCookie } })).json(), []);
+  const rejected = await client('/api/posts/' + post + '/cancel', {
+    method: 'POST', headers: { Origin: origin, Cookie: secondCookie },
+  });
+  assert.equal(rejected.status, 409);
+  assert.equal(env.sqlite.prepare('SELECT status FROM lite_posts WHERE id=?').get(post).status, 'scheduled');
 });

@@ -1,4 +1,4 @@
-import { epoch, finishInstagram, getSession, isConfigured, logout, refreshPilotAuthorization, startInstagram } from './pilot-auth.mjs';
+import { chooseInstagramAccount, epoch, expireConnectionSelections, finishInstagram, getConnectionSelection, getSession, isConfigured, logout, refreshPilotAuthorization, selfServiceEnabled, startInstagram } from './pilot-auth.mjs';
 import { cancelPost, createPost, disconnect, editPost, json, listPosts, serveMedia } from './pilot-posts.mjs';
 import { processDue } from './pilot-queue.mjs';
 
@@ -24,6 +24,11 @@ async function api(request, env, pathname) {
   if (method === 'GET' && pathname === '/api/instagram/login') {
     return isConfigured(env) ? startInstagram(env) : json({ error: 'A configuração do app Instagram está pendente.' }, 503);
   }
+  if (method === 'GET' && pathname === '/api/instagram/selection') {
+    const pending = await getConnectionSelection(request, env);
+    return json(pending?.profiles ?? []);
+  }
+  if (method === 'POST' && pathname === '/api/instagram/selection') return chooseInstagramAccount(request, env);
   if (method === 'POST' && pathname === '/api/logout') return logout(request, env);
 
   const session = await getSession(request, env);
@@ -32,10 +37,11 @@ async function api(request, env, pathname) {
       configured: isConfigured(env),
       authenticated: Boolean(session),
       connected: Boolean(session && session.expires_at > epoch()),
-      username: session ? env.LITE_PILOT_USERNAME : null,
+      username: session?.username ?? null,
+      selfService: selfServiceEnabled(env),
     });
   }
-  if (!session) return json({ error: 'Entre com a conta Instagram do piloto.' }, 401);
+  if (!session) return json({ error: 'Conecte sua conta do Instagram para continuar.' }, 401);
   if (method === 'GET' && pathname === '/api/posts') return listPosts(env, session);
   if (method === 'POST' && pathname === '/api/posts') return createPost(request, env, session);
   if (method === 'POST' && pathname === '/api/instagram/disconnect') return disconnect(env, session);
@@ -58,7 +64,7 @@ export default {
   },
   async scheduled(event, env) {
     if (event.cron === '0 10 * * *') {
-      await refreshPilotAuthorization(env);
+      await Promise.all([expireConnectionSelections(env), refreshPilotAuthorization(env)]);
       return;
     }
     await processDue(env);

@@ -4,6 +4,8 @@ import { authorizationUrl, createState, decryptToken, encryptToken, exchangeCode
 const sessionTime = 7 * 86400;
 const sessionCookie = '__Host-lite-session';
 const stateCookie = '__Host-lite-oauth';
+const pendingCookie = '__Host-lite-selection';
+const pendingTime = 600;
 
 export const epoch = () => Math.floor(Date.now() / 1000);
 const instagramBase = 'https://graph.instagram.com/v27.0';
@@ -18,9 +20,13 @@ function usesInstagramLogin(env) {
   return Boolean(env.META_IG_APP_ID && env.META_IG_APP_SECRET);
 }
 
+export function selfServiceEnabled(env) {
+  return env.LITE_SELF_SERVICE === 'true' && usesUnifiedLogin(env);
+}
+
 export function isConfigured(env) {
-  return Boolean(env.LITE_DATA_KEY && env.LITE_PILOT_USERNAME &&
-    (usesUnifiedLogin(env) || usesInstagramLogin(env)));
+  return Boolean(env.LITE_DATA_KEY && (selfServiceEnabled(env) ||
+    (env.LITE_PILOT_USERNAME && (usesUnifiedLogin(env) || usesInstagramLogin(env)))));
 }
 
 function callbackUrl(env) {
@@ -168,23 +174,39 @@ async function authorizeUnified(env, code) {
   const expiry = minimumExpiry(info?.expires_at, info?.data_access_expires_at);
   if (info?.is_valid !== true || String(info.app_id) !== env.META_APP_ID) throw new ConnectionError('meta-token');
   if (expiry <= epoch()) throw new ConnectionError('meta-validade');
+  const granular = Array.isArray(info.granular_scopes) ? info.granular_scopes : [];
+  const businessId = String(business.client_business_id);
   const permissions = new Set([
     ...(Array.isArray(info.scopes) ? info.scopes : []),
-    ...(Array.isArray(info.granular_scopes) ? info.granular_scopes.map(item => item.scope) : []),
+    ...granular.map(item => item.scope),
   ]);
   if (!permissions.has('instagram_basic') || !permissions.has('instagram_content_publish')) {
     throw new ConnectionError('meta-permissoes');
   }
-  if (!/^\d+$/.test(String(business.client_business_id))) throw new ConnectionError('meta-portfolio');
+  if (!/^\d+$/.test(businessId)) throw new ConnectionError('meta-portfolio');
   if (!Array.isArray(accounts.data)) throw new ConnectionError('meta-contas');
-  const profile = accounts.data.find(account => account.username?.toLowerCase() === env.LITE_PILOT_USERNAME.toLowerCase());
-  const token = unifiedPrefix + JSON.stringify({
-    provider: 'unified',
-    token: accessToken,
-    businessId: String(business.client_business_id),
-    configId: env.META_CONFIG_ID,
-  });
-  return { token, expiry, username: profile?.username, externalId: String(profile?.id ?? '') };
+  const profiles = new Map();
+  const required = ['instagram_basic', 'instagram_content_publish'];
+  for (const profile of accounts.data) {
+    const id = String(profile.id ?? '');
+    if (!/^\d+$/.test(id) || typeof profile.username !== 'string' || !profile.username) continue;
+    const denied = required.some(scope => {
+      const targets = granular.filter(item => item.scope === scope)
+        .flatMap(item => Array.isArray(item.target_ids) ? item.target_ids.map(String) : []);
+      return targets.length > 0 && !targets.includes(id) && !targets.includes(businessId);
+    });
+    if (!denied) profiles.set(id, { externalId: id, username: profile.username });
+  }
+  return {
+    profiles: [...profiles.values()],
+    expiry,
+    authorization: {
+      provider: 'unified',
+      token: accessToken,
+      businessId,
+      configId: env.META_CONFIG_ID,
+    },
+  };
 }
 
 function minimumExpiry(...values) {
@@ -234,38 +256,99 @@ export async function finishInstagram(request, env) {
     if (credentials.has('error')) return fail(credentials.get('error') === 'access_denied' ? 'negado' : 'meta-retorno');
     const code = credentials.get('code');
     if (!code) return fail('meta-retorno');
-    const { token, expiry, username, externalId } = usesUnifiedLogin(env) ?
-      await authorizeUnified(env, code) : await connectionStep('meta-codigo', () => authorizeInstagram(env, code));
-    if (!/^\d+$/.test(externalId) || username?.toLowerCase() !== env.LITE_PILOT_USERNAME.toLowerCase()) {
-      return redirect('/?instagram=conta-fora-do-piloto', [clear]);
+    if (usesUnifiedLogin(env)) {
+      const { authorization, expiry, profiles } = await authorizeUnified(env, code);
+      if (!selfServiceEnabled(env)) {
+        const profile = profiles.find(profile => pilotMatch(env, profile.username));
+        if (!profile) return fail('conta-fora-do-piloto');
+        return await completeConnection(request, env, profile, expiry, authorization);
+      }
+      if (!profiles.length) return fail('nenhuma-conta');
+      if (profiles.length === 1) return await completeConnection(request, env, profiles[0], expiry, authorization);
+      const handle = createState();
+      const hash = digest(handle);
+      const payload = encryptToken(JSON.stringify({ authorization, expiry, profiles }), env.LITE_DATA_KEY, hash);
+      await env.DB.prepare('INSERT INTO lite_pending_connections(token_hash,encrypted_payload,expires_at) VALUES(?,?,?)')
+        .bind(hash, payload, epoch() + pendingTime).run();
+      return redirect('/', [clear, cookie(pendingCookie, handle, pendingTime)]);
     }
 
-    const userId = 'instagram:' + externalId;
-    const accountId = 'ig:' + externalId;
-    const session = createState();
-    const previous = cookieValue(request, sessionCookie);
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO lite_users(id,email,password_hash) VALUES(?,?,'oauth-only') ON CONFLICT(id) DO NOTHING")
-        .bind(userId, externalId + '@instagram.invalid'),
-      env.DB.prepare(`INSERT INTO lite_accounts(id,user_id,external_id,encrypted_token,expires_at) VALUES(?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET encrypted_token=excluded.encrypted_token, expires_at=excluded.expires_at`)
-        .bind(accountId, userId, externalId, encryptToken(token, env.LITE_DATA_KEY, userId), expiry),
-      env.DB.prepare('DELETE FROM lite_sessions WHERE token_hash=? OR expires_at<=?').bind(digest(previous), epoch()),
-      env.DB.prepare('INSERT INTO lite_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
-        .bind(digest(session), userId, epoch() + sessionTime),
-    ]);
-    return redirect('/', [clear, cookie(sessionCookie, session, sessionTime)]);
+    const legacy = await connectionStep('meta-codigo', () => authorizeInstagram(env, code));
+    if (!/^\d+$/.test(legacy.externalId) || !pilotMatch(env, legacy.username)) return fail('conta-fora-do-piloto');
+    return await completeConnection(request, env, legacy, legacy.expiry, legacy.token);
   } catch (error) {
     return fail(error instanceof ConnectionError ? error.reason : 'sessao-local');
   }
 }
 
+function pilotMatch(env, username) {
+  return typeof username === 'string' && username.toLowerCase() === env.LITE_PILOT_USERNAME?.toLowerCase();
+}
+
+async function completeConnection(request, env, { externalId, username }, expiry, authorization) {
+  const token = typeof authorization === 'string' ? authorization :
+    unifiedPrefix + JSON.stringify({ ...authorization, username });
+  const userId = 'instagram:' + externalId;
+  const accountId = 'ig:' + externalId;
+  const session = createState();
+  const previous = cookieValue(request, sessionCookie);
+  await env.DB.batch([
+    env.DB.prepare("INSERT INTO lite_users(id,email,password_hash) VALUES(?,?,'oauth-only') ON CONFLICT(id) DO NOTHING")
+      .bind(userId, externalId + '@instagram.invalid'),
+    env.DB.prepare(`INSERT INTO lite_accounts(id,user_id,external_id,encrypted_token,expires_at) VALUES(?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET encrypted_token=excluded.encrypted_token, expires_at=excluded.expires_at`)
+      .bind(accountId, userId, externalId, encryptToken(token, env.LITE_DATA_KEY, userId), expiry),
+    env.DB.prepare('DELETE FROM lite_sessions WHERE token_hash=? OR expires_at<=?').bind(digest(previous), epoch()),
+    env.DB.prepare('INSERT INTO lite_sessions(token_hash,user_id,expires_at) VALUES(?,?,?)')
+      .bind(digest(session), userId, epoch() + sessionTime),
+  ]);
+  return redirect('/', [cookie(stateCookie, '', 0), cookie(pendingCookie, '', 0), cookie(sessionCookie, session, sessionTime)]);
+}
+
+export async function getConnectionSelection(request, env) {
+  if (!selfServiceEnabled(env)) return null;
+  const handle = cookieValue(request, pendingCookie);
+  if (!/^[\w-]{43}$/.test(handle)) return null;
+  const hash = digest(handle);
+  const row = await env.DB.prepare('SELECT encrypted_payload FROM lite_pending_connections WHERE token_hash=? AND expires_at>?')
+    .bind(hash, epoch()).first();
+  if (!row) return null;
+  return { hash, ...JSON.parse(decryptToken(row.encrypted_payload, env.LITE_DATA_KEY, hash)) };
+}
+
+export async function chooseInstagramAccount(request, env) {
+  const clear = cookie(pendingCookie, '', 0);
+  const fail = reason => redirect('/?instagram=' + reason, [clear]);
+  try {
+    const pending = await getConnectionSelection(request, env);
+    if (!pending || pending.expiry <= epoch()) return fail('selecao-expirada');
+    const fields = await request.formData();
+    const profile = pending.profiles.find(profile => profile.externalId === fields.get('account'));
+    if (!profile) return fail('nenhuma-conta');
+    const consumed = await env.DB.prepare('DELETE FROM lite_pending_connections WHERE token_hash=? AND expires_at>? RETURNING token_hash')
+      .bind(pending.hash, epoch()).first();
+    if (!consumed) return fail('selecao-expirada');
+    return await completeConnection(request, env, profile, pending.expiry, pending.authorization);
+  } catch {
+    return fail('sessao-local');
+  }
+}
+
+export async function expireConnectionSelections(env) {
+  await env.DB.prepare('DELETE FROM lite_pending_connections WHERE expires_at<=?').bind(epoch()).run();
+}
+
 export async function getSession(request, env) {
   const token = cookieValue(request, sessionCookie);
   if (!/^[\w-]{43}$/.test(token)) return null;
-  return env.DB.prepare(`SELECT s.user_id,a.id AS account_id,a.expires_at
+  const row = await env.DB.prepare(`SELECT s.user_id,a.id AS account_id,a.expires_at,a.encrypted_token
     FROM lite_sessions s JOIN lite_accounts a ON a.user_id=s.user_id
     WHERE s.token_hash=? AND s.expires_at>?`).bind(digest(token), epoch()).first();
+  if (!row) return null;
+  const { encrypted_token, ...session } = row;
+  if (!encrypted_token || row.expires_at <= epoch()) return { ...session, username: null };
+  const authorization = readProviderToken(row, env.LITE_DATA_KEY);
+  return { ...session, username: authorization.username ?? env.LITE_PILOT_USERNAME ?? null };
 }
 
 export async function logout(request, env) {

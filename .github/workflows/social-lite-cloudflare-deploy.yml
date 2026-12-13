@@ -34,6 +34,9 @@ jobs:
           account=$(api "$base/accounts" | jq -er 'if .success and (.result|length)==1 then .result[0].id else error("Expected one account") end')
           root="$base/accounts/$account"
           database=$(api "$root/d1/database?name=rovix-social-lite" | jq -er '.result[] | select(.name=="rovix-social-lite") | .uuid')
+          jq -Rs '{sql:.}' social-lite/onboarding.sql > "$RUNNER_TEMP/social-lite-onboarding.json"
+          api -X POST "$root/d1/database/$database/query" -d @"$RUNNER_TEMP/social-lite-onboarding.json" |
+            jq -e '.success and (.result | all(.success))' >/dev/null
           bucket=rovix-social-lite-media
           if ! api "$root/r2/buckets/$bucket" >/dev/null 2>&1; then
             api -X POST "$root/r2/buckets" -d '{"name":"rovix-social-lite-media"}' | jq -e '.success' >/dev/null

@@ -76,17 +76,27 @@ async function refreshPosts() {
 
 async function refreshSession() {
   pilotSession = await api('/api/session');
-  const { configured, authenticated, connected, username } = pilotSession;
-  $('connection').textContent = connected ? 'Instagram · @' + username : 'Instagram · Desconectado';
+  const { configured, authenticated, connected, username, selfService } = pilotSession;
+  $('connection').textContent = connected && username ? 'Instagram · @' + username : connected ? 'Instagram · Conta conectada' : 'Instagram · Desconectado';
   $('connect').disabled = !configured;
   $('connect').hidden = connected;
   $('disconnect').hidden = !connected;
   $('logout').hidden = !authenticated;
   $('queue').hidden = !authenticated;
   $('schedule').disabled = !connected || busy;
-  $('mode').textContent = !configured ? 'Piloto aguardando a configuração do app Instagram. Rascunhos locais estão disponíveis.' :
-    connected ? 'Conta conectada. As publicações são enviadas mesmo com o navegador fechado.' :
-      'Entre com a conta profissional autorizada para agendar.';
+  $('mode').textContent = !configured ? 'Conexão com o Instagram indisponível no momento. Você pode salvar rascunhos locais.' :
+    connected ? 'Conta conectada. Já pode agendar sua publicação.' :
+      selfService ? 'Conecte sua conta profissional e agende sua primeira publicação.' :
+        'Piloto em validação. A conexão está disponível para a conta de teste.';
+  const profiles = selfService ? await api('/api/instagram/selection') : [];
+  const selection = $('selectAccount');
+  if (profiles.length) {
+    const accounts = $('sharedAccounts');
+    accounts.replaceChildren(new Option('Selecione o perfil', ''));
+    for (const profile of profiles) accounts.add(new Option('@' + profile.username, profile.externalId));
+    $('connect').hidden = true;
+  }
+  selection.hidden = !profiles.length;
   if (authenticated) await refreshPosts();
 }
 
@@ -192,6 +202,8 @@ const connectionMessages = {
   'meta-permissoes': 'O token da Meta não incluiu as permissões de perfil e publicação.',
   'meta-portfolio': 'A Meta não retornou o portfólio empresarial selecionado.',
   'meta-contas': 'A Meta não retornou a lista de contas compartilhadas.',
+  'nenhuma-conta': 'Selecione uma conta profissional do Instagram no portfólio correto e confirme o acesso para publicar.',
+  'selecao-expirada': 'O tempo para escolher a conta terminou. Clique em Conectar Instagram e tente novamente.',
   'conta-fora-do-piloto': 'A conta profissional selecionada não corresponde à conta do piloto.',
   'sessao-local': 'A conexão não foi gravada no Social Lite.',
 };
