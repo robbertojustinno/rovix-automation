@@ -391,6 +391,10 @@ async function api(req,res,u){
   if(!authed(req))return json(res,401,{error:"Autenticação obrigatória"});
 
   const db=await loadDb();
+  if(req.method==="GET"&&u.pathname==="/linkedin-orpheus-api/image-inventory"){
+    res.setHeader("Cache-Control","no-store");
+    return json(res,200,countMedia(await loadDriveCatalog(),db));
+  }
   if(req.method==="POST"&&u.pathname==="/linkedin-orpheus-api/voice/publish"){
     const d=await body(req);
     if(publishingBusy)return json(res,409,{error:"Há outra publicação em andamento. Aguarde."});
@@ -471,3 +475,23 @@ setTimeout(()=>serialOperation(async()=>{
   if(result.made){db.meta.preapprovedIntegrationVerified={version:2,at:new Date().toISOString(),imageKey:test.imageKey,source:test.sourceImageName,hash:test.artHash};await saveDb(db);}
   console.log('[ORPHEUS Preapproved Verification]',JSON.stringify({...result,previewKey:test.imageKey,hash:test.artHash}));
 }).catch(e=>console.error('[ORPHEUS Preapproved Verification]',e.message)),3000);
+
+function countMedia(catalog,db){
+  const files=new Map(),byId=new Map();
+  for(const f of catalog.files){
+    if(!f.object_key)continue;
+    files.set(f.object_key,f);
+    if(f.id)byId.set(f.id,f.object_key);
+  }
+  const used=new Set(),reserved=new Set();
+  function add(p,preview=false){
+    const key=p.sourceImageKey||byId.get(p.driveFileId||p.strategy?.visual?.fileId||String(p.visualSource||'').replace(/^rovix-drive:\/\//,''));
+    if(!files.has(key))return;
+    if(p.status==='published'||p.publishedAt||p.metaMediaId||p.linkedinPostId)used.add(key);
+    else if(preview||!['deleted','rejected','cancelled','canceled'].includes(p.status))reserved.add(key);
+  }
+  for(const p of db.posts||[])add(p);
+  for(const p of db.meta?.manualPreviewBatch?.entries||[])add(p,true);
+  for(const key of used)reserved.delete(key);
+  return {total:files.size,used:used.size,reserved:reserved.size,remaining:files.size-used.size-reserved.size};
+}
