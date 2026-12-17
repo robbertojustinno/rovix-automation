@@ -83,6 +83,25 @@ async function prepareWeek() {
   notify(created ? `${created} pauta(s) salva(s) como rascunho.` : 'Os próximos sete dias já têm pautas.');
 }
 const scheduleFormat = new Intl.DateTimeFormat('pt-BR',{timeZone:'America/Sao_Paulo',dateStyle:'short',timeStyle:'short'});
+function videoStock(overview){
+  const stock=overview?.inventory;
+  const local=new Set(videos.map(v=>v.id)),used=new Set(),reserved=new Set();
+  for(const p of posts){
+    if(local.has(p.video_id))(p.status==='published'?used:reserved).add(p.video_id);
+  }
+  for(const id of used)reserved.delete(id);
+  function cards(data){
+    return '<div class="buffer-metrics" style="grid-template-columns:repeat(auto-fit,minmax(125px,1fr))">'+
+      ['Total','Já usados','Reservados','Restantes livres'].map((label,i)=>{
+        const n=[data?.total,data?.used,data?.reserved,data?.remaining][i];
+        return '<div><strong>'+(Number.isInteger(n)?n:'—')+'</strong><span>'+label+'</span></div>';
+      }).join('')+'</div>';
+  }
+  return '<h3>Estoque de vídeos · Drive</h3>'+cards(stock)+
+    '<p class="buffer-note">'+(stock?'Usados são vídeos enviados ao Buffer cujo horário já passou e que saíram da fila. A publicação no TikTok não foi verificada.':'Aguardando contagem do Drive.')+' Atualização automática a cada 10 minutos.</p>'+
+    '<button type="button" class="secondary" data-buffer-refresh>Atualizar contador</button>'+
+    (local.size?'<h3>Vídeos locais · separados do Drive</h3>'+cards({total:local.size,used:used.size,reserved:reserved.size,remaining:local.size-used.size-reserved.size}):'');
+}
 function bufferPanel(showAll=false) {
   const overview = bufferOverview;
   const label = {active:'Fila ativa',paused:'Pausada no Buffer',empty:'Pasta sem vídeos compatíveis',error:'Falha na última consulta'}[overview?.status] || 'Aguardando sincronização';
@@ -91,6 +110,7 @@ function bufferPanel(showAll=false) {
   return `<section class="panel buffer-panel">
     <div class="buffer-header"><div><h2>Fila automática do TikTok</h2><p>@verdadeativa · 8h, 13h e 19h de Brasília</p></div><span class="pill ${overview?.status==='active'?'ok':'warn'}">${label}</span></div>
     <div class="buffer-metrics"><div><strong>${overview?.eligible ?? '—'}</strong><span>Vídeos compatíveis no Drive</span></div><div><strong>${overview ? queue.length+' / '+overview.capacity : '—'}</strong><span>Agendamentos futuros no Buffer</span></div></div>
+    ${videoStock(overview)}
     <h3>Próximos envios</h3>
     <div class="buffer-list">${queue.slice(0,showAll?10:4).map(item=>`<div><time datetime="${esc(item.dueAt)}">${scheduleFormat.format(new Date(item.dueAt))}</time><strong>${esc(item.title||'Vídeo agendado')}</strong></div>`).join('') || '<p class="muted">Nenhum agendamento futuro confirmado nesta consulta.</p>'}</div>
     <div class="buffer-links"><a href="https://rovix-drive-preview.onrender.com/cloud" target="_blank" rel="noopener">Abrir ROVIX Drive</a><a href="https://publish.buffer.com/" target="_blank" rel="noopener">Abrir Buffer</a><button data-buffer-refresh class="secondary">Atualizar fila</button></div>
@@ -217,7 +237,7 @@ $('app').addEventListener('click',async e=>{try{
  if(selected){const post=posts.find(item=>item.id===selected);if(post)await selectPreview(post);return}
  if (e.target.closest('[data-buffer-refresh]')) {
    const current = view;
-   bufferOverview = await api('buffer/overview');
+   await refresh();
    if (view === current) show(current);
    return;
  }
