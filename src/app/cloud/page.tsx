@@ -426,13 +426,14 @@ export default function Cloud(){
   }
 
   async function revokeShare(){
-    if(shareItem?.kind!=="folder")return;
+    if(!shareItem)return;
+    const folder=shareItem.kind==="folder";
     const url=URL.canParse(revokeUrl.trim())?new URL(revokeUrl.trim()):null;
-    const shareToken=url?.origin===new URL(API).origin?url.pathname.match(/^\/shared\/folders\/([a-f0-9]{64})$/)?.[1]:null;
-    if(!shareToken){setMsg("Cole o link permanente desta pasta.");return}
+    const shareToken=url?.origin===new URL(API).origin?url.pathname.match(folder?/^\/shared\/folders\/([a-f0-9]{64})$/:/^\/shared\/files\/([a-f0-9]{64})$/)?.[1]:null;
+    if(!shareToken){setMsg("Cole o link permanente deste item.");return}
     setBusy(true);setMsg("");
     try{
-      await api("/folder-share-revoke",{method:"POST",body:JSON.stringify({file_id:shareItem.id,share_token:shareToken})});
+      await api(folder?"/folder-share-revoke":"/file-share-revoke",{method:"POST",body:JSON.stringify({file_id:shareItem.id,share_token:shareToken})});
       setRevokeUrl("");
       if(shareUrl===url?.href)setShareUrl("");
       setMsg("Link revogado.");
@@ -606,16 +607,16 @@ export default function Cloud(){
   {shareItem&&<div className="shareOverlay" role="dialog" aria-modal="true">
     <div className="shareDialog">
       <div className="shareHead"><div><span className="kicker">{shareItem.kind==="folder"?"Compartilhar pasta":"Compartilhar arquivo"}</span><h2>{shareItem.name}</h2></div><button className="shareClose" type="button" onClick={()=>{setShareItem(null);setShareUrl("")}}>×</button></div>
-      <p className="muted">{shareItem.kind==="folder"?(shareHours===0?"Qualquer pessoa com o link poderá assistir aos vídeos compatíveis e baixar os arquivos atuais e futuros desta pasta e suas subpastas. O link funciona até ser revogado.":"Qualquer pessoa com o link poderá listar e baixar os arquivos registrados na geração do link, até o prazo expirar."):"Qualquer pessoa com o link poderá baixar este arquivo até o prazo expirar."}</p>
+      <p className="muted">{shareItem.kind==="folder"?(shareHours===0?"Qualquer pessoa com o link poderá assistir aos vídeos compatíveis e baixar os arquivos atuais e futuros desta pasta e suas subpastas. O link funciona até ser revogado.":"Qualquer pessoa com o link poderá listar e baixar os arquivos registrados na geração do link, até o prazo expirar."):shareHours===0?"Qualquer pessoa com o link poderá acessar este arquivo sem login até o link ser revogado.":"Qualquer pessoa com o link poderá baixar este arquivo até o prazo expirar."}</p>
       <div className="shareChoices">
-        {(shareItem.kind==="folder"?[1,24,168,0]:[1,24,168]).map(h=><button key={h} className={shareHours===h?"shareChoice active":"shareChoice"} type="button" onClick={()=>{setShareHours(h);setShareUrl("")}}>{h===1?"1 hora":h===24?"24 horas":h===168?"7 dias":"Permanente e atualizado"}</button>)}
+        {[1,24,168,0].map(h=><button key={h} className={shareHours===h?"shareChoice active":"shareChoice"} type="button" onClick={()=>{setShareHours(h);setShareUrl("")}}>{h===1?"1 hora":h===24?"24 horas":h===168?"7 dias":shareItem.kind==="folder"?"Permanente e atualizado":"Sem prazo"}</button>)}
       </div>
       {!shareUrl?<button className="button" type="button" disabled={busy} onClick={generateShare}><Share2/> {busy?"Gerando...":"Gerar link"}</button>:
       <div className="shareResult"><input readOnly value={shareUrl}/><button className="button" type="button" onClick={copyShare}>Copiar link</button></div>}
-      {shareItem.kind==="folder"&&<details>
+      <details>
         <summary>Revogar link permanente</summary>
         <div className="shareResult"><input aria-label="Link permanente a revogar" value={revokeUrl} onChange={e=>setRevokeUrl(e.target.value)} placeholder="Cole o link permanente"/><button className="button" type="button" disabled={busy||!revokeUrl.trim()} onClick={revokeShare}>Revogar</button></div>
-      </details>}
+      </details>
     </div>
   </div>}
   <p className="portalNote">{API?"ROVIX Drive pronto para uso.":"Backend do ROVIX Drive ainda não configurado."}</p></>

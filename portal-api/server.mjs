@@ -1,3 +1,4 @@
+import {createFileShare,revokeFileShare,serveFileShare} from "./file-sharing.mjs";
 import {copyDriveItem,listDriveRows} from "./drive-copy.mjs";
 import {handleFolderSharing,revokeFolderShare,serveFolderShare} from "./folder-sharing.mjs";
 import http from "node:http";
@@ -9,6 +10,7 @@ import {
   S3Client,
   PutObjectCommand,
   GetObjectCommand,
+  HeadObjectCommand,
   DeleteObjectCommand,
   CopyObjectCommand
 } from "@aws-sdk/client-s3";
@@ -201,7 +203,10 @@ const sharedMediaOrigin = sharedMediaEndpoint
   ? [sharedMediaEndpoint.origin, `${sharedMediaEndpoint.protocol}//${R2_BUCKET}.${sharedMediaEndpoint.host}`].join(" ")
   : undefined;
 
+const fileShareOptions={s3,GetObjectCommand,HeadObjectCommand,PutObjectCommand,DeleteObjectCommand,bucket:R2_BUCKET,readLiveFiles};
+
 const server=http.createServer(async(req,res)=>{
+  if((req.url||"").startsWith("/shared/files/"))return serveFileShare(req,res,fileShareOptions);
   if((req.url||"").startsWith("/shared/folders/"))return serveFolderShare(req,res,{s3,GetObjectCommand,bucket:R2_BUCKET,readLiveFiles,getSignedUrl,mediaOrigin:sharedMediaOrigin});
   if(await handleSocialAgent(req,res))return;
   const origin=corsOrigin(req);
@@ -321,14 +326,24 @@ const server=http.createServer(async(req,res)=>{
       return await revokeFolderShare(res,{user,body,s3,GetObjectCommand,DeleteObjectCommand,bucket:R2_BUCKET,reply,origin});
     }
 
+    if(req.method==="POST"&&req.url==="/file-share-revoke"){
+      await requireAdmin(token);
+      return await revokeFileShare(res,{...fileShareOptions,user,body:await readBody(req),reply,origin});
+    }
+
     if(req.method==="POST"&&req.url==="/share-url"){
       await requireAdmin(token);
       const body=await readBody(req);
       const hours=Number(body.hours||24);
-      if(![1,24,168].includes(hours))return reply(res,400,{error:"invalid_expiration"},origin);
-      const rows=await supa("rovix_files?id=eq."+encodeURIComponent(body.file_id)+"&kind=eq.file&select=id,name,object_key",token);
+      if(body.live!==true&&![1,24,168].includes(hours))return reply(res,400,{error:"invalid_expiration"},origin);
+      const ownerFilter=body.live===true?"&owner_id=eq."+encodeURIComponent(user.id):"";
+      const rows=await supa("rovix_files?id=eq."+encodeURIComponent(body.file_id)+ownerFilter+"&kind=eq.file&select=id,name,object_key",token);
       const file=rows?.[0];
       if(!file)return reply(res,404,{error:"file_not_found"},origin);
+      if(body.live===true){
+        if(!readLiveFiles)return reply(res,503,{error:"permanent_share_not_configured"},origin);
+        return reply(res,200,await createFileShare(file,user,fileShareOptions),origin);
+      }
       const expiresIn=hours*3600;
       const cmd=new GetObjectCommand({
         Bucket:R2_BUCKET,
