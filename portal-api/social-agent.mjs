@@ -282,7 +282,8 @@ async function publish(post){
   if(["cancelled","deleted","rejected"].includes(post.status))throw new Error("Postagem cancelada ou rejeitada");
   if(post.artStatus&&!["ready","uploaded"].includes(post.artStatus))throw new Error("Arte final ainda não está pronta");
   const db=await loadDb();await assertUniqueArtwork(post,db);await saveDb(db);
-  const c=metaCfg(),url=await mediaUrl(post);const created=await metaFetch(c.ig+"/media",{method:"POST",params:{image_url:url,caption:post.caption||""}});if(!created.id)throw new Error("A Meta não retornou o ID do container");await waitContainer(created.id);const pub=await metaFetch(c.ig+"/media_publish",{method:"POST",params:{creation_id:created.id}});if(!pub.id)throw new Error("A Meta não retornou o ID da publicação");return{...pub,containerId:created.id}
+  const caption=post.affiliateAttempt?String(post.caption||"").replace(/https:\/\/meli\.la\/[a-z0-9]+\b/gi,"").trim()+"\n\nConfira em Ofertas ROVIX, no link da bio. Link de afiliado.":post.caption||"";
+  const c=metaCfg(),url=await mediaUrl(post);const created=await metaFetch(c.ig+"/media",{method:"POST",params:{image_url:url,caption}});if(!created.id)throw new Error("A Meta não retornou o ID do container");await waitContainer(created.id);const pub=await metaFetch(c.ig+"/media_publish",{method:"POST",params:{creation_id:created.id}});if(!pub.id)throw new Error("A Meta não retornou o ID da publicação");return{...pub,containerId:created.id}
 }
 async function uploadImage(data){const m=String(data.dataUrl||"").match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);if(!m)throw new Error("Imagem inválida. Use JPG, PNG ou WEBP");const b=Buffer.from(m[2],"base64");if(b.length>8*1024*1024)throw new Error("Imagem maior que 8 MB");const ext=m[1]==="image/jpeg"?"jpg":m[1].split("/")[1],key="social-agent/media/"+Date.now()+"-"+crypto.randomBytes(6).toString("hex")+"."+ext;await s3().send(new PutObjectCommand({Bucket:R2_BUCKET,Key:key,Body:b,ContentType:m[1]}));return key}
 function id(p="id"){return p+"-"+Date.now()+"-"+crypto.randomBytes(3).toString("hex")}
@@ -901,6 +902,55 @@ async function api(req,res,u){
   return json(res,404,{error:"Rota social não encontrada"});
 }
 
+const BASE_AFFILIATE_OFFERS = [
+  ["Parafusadeira The Black Tools 21 V", "https://meli.la/28Jz3iM"],
+  ["Parafusadeira The Black Tools com duas baterias", "https://meli.la/11eKiBQ"],
+  ["WAP WL 1800", "https://meli.la/1VyzkAC"],
+  ["Mini soprador Davely", "https://meli.la/2CEZu5Y"],
+  ["Parafusadeira Lith 12 V", "https://meli.la/2jpRh5E"],
+];
+
+async function affiliateOffersPage(res) {
+  const offers = new Map();
+  try {
+    const result = await s3().send(new GetObjectCommand({Bucket:R2_BUCKET,Key:DB_KEY}));
+    const db = JSON.parse(await readStream(result.Body));
+    const published = (db.posts || []).filter(post =>
+      post.projectId === "rovix" && post.affiliateAttempt && post.status === "published" && post.metaMediaId
+    ).sort((a,b) => String(b.publishedAt).localeCompare(String(a.publishedAt)));
+    for (const post of published) {
+      const link = String(post.caption || "").match(/https:\/\/meli\.la\/[a-z0-9]+\b/i)?.[0];
+      if (link && !offers.has(link)) offers.set(link, post.title || "Oferta no Mercado Livre");
+    }
+  } catch (error) {
+    console.error("[Social Agent] Falha ao carregar ofertas publicadas:", error.message);
+  }
+  for (const [name, link] of BASE_AFFILIATE_OFFERS) {
+    if (!offers.has(link)) offers.set(link, name);
+  }
+  const cards = [...offers].map(([link,name]) => `<li><a href="${escapeXml(link)}" rel="sponsored"><strong>${escapeXml(name)}</strong><span>Ver no Mercado Livre ↗</span></a></li>`).join("");
+  text(res,200,`<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ofertas | ROVIX Automation</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101819;color:#f2f8f7}
+body{margin:0}main{max-width:36rem;margin:auto;padding:3rem 1.25rem}
+header img{width:7rem;height:auto}h1{font-size:clamp(2rem,8vw,3rem);line-height:1.1}
+p{color:#bbcaca;line-height:1.5}ul{padding:0;list-style:none;display:grid;gap:.75rem}
+a{display:grid;gap:.45rem;padding:1rem;border:1px solid #405658;border-radius:.6rem;background:#192627;color:#f2f8f7;text-decoration:none}
+a span{color:#9bead8}a:hover,a:focus-visible{border-color:#9bead8;outline-offset:3px}
+</style>
+</head>
+<body><main>
+<header><img src="/social-agent/brand.png" alt="ROVIX Automation"><h1>Ofertas no Mercado Livre</h1></header>
+<ul>${cards}</ul>
+<p>Os links são de afiliado. A ROVIX pode receber comissão pelas compras.</p>
+</main></body></html>`,"text/html; charset=utf-8");
+}
+
 export async function handleSocialAgent(req,res){
   const u=new URL(req.url,"http://localhost");
   if(u.pathname.startsWith("/social-api/")){
@@ -912,6 +962,7 @@ export async function handleSocialAgent(req,res){
     }
     return true;
   }
+  if(req.method==="GET"&&u.pathname.replace(/\/$/,"")==="/social-agent/ofertas"){await affiliateOffersPage(res);return true}
   if(u.pathname==="/social-agent/emblem.png"){res.writeHead(200,{"Content-Type":"image/png","Cache-Control":"public, max-age=86400"});res.end(EMBLEM_PNG);return true}
   if(u.pathname==="/social-agent/brand.png"){res.writeHead(200,{"Content-Type":"image/png","Cache-Control":"public, max-age=86400"});res.end(brandPng());return true}
   if(u.pathname==="/social-agent"){res.writeHead(302,{Location:"/social-agent/"});res.end();return true}
