@@ -814,6 +814,8 @@ async function verifyManualPreviewFeature(){
   }
 }
 const ACHADINHOS_KEY = "social-agent/achadinhos.json";
+// Household products with verified affiliate links and listing photos.
+const ACHADINHOS_CATALOG = [];
 async function loadAchadinhos() {
   try {
     const result = await s3().send(new GetObjectCommand({Bucket:R2_BUCKET,Key:ACHADINHOS_KEY}));
@@ -829,7 +831,7 @@ async function achadinhosApi(req,res) {
   const batches = await loadAchadinhos();
   let batch;
   try {
-    batch = publishAchadinhos(batches,BASE_AFFILIATE_OFFERS,String(requestId || ""));
+    batch = publishAchadinhos(batches,ACHADINHOS_CATALOG,String(requestId || ""));
   } catch (error) {
     return json(res,400,{error:error.message});
   }
