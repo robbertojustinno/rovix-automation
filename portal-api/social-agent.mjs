@@ -492,33 +492,29 @@ async function prepareDriveArtwork(post,db,catalog){
   delete post.artJobId;delete post.nextArtRetryAt;
   console.log("[Social Agent] Imagem do Drive pronta:",post.id,file.name,"ciclo",cycle);
 }
-async function prepareAffiliateArtwork(post,db){
-  if(post.imageKey||post.imageUrl&&!/\/(brand\.png|logo\.jpg)(?:$|\?)/i.test(post.imageUrl)){
-    await assertUniqueArtwork(post,db);
+async function prepareAffiliateArtwork(post, db) {
+  const link = String(post.caption || "").match(/https:\/\/meli\.la\/[a-z0-9]+\b/i)?.[0];
+  const photo = BASE_AFFILIATE_OFFERS.find(([, offerLink]) => offerLink === link)?.[2];
+  if (!photo) throw new Error("A oferta precisa da foto correspondente ao anúncio no catálogo ROVIX.");
+  if (post.imageKey && post.affiliatePhoto === photo) {
+    await assertUniqueArtwork(post, db);
     return;
   }
-  const catalog=await loadDriveCatalog();
-  const used=new Set(db.posts.map(item=>item.driveFileId));
-  const available=(catalog.files||[]).filter(file=>!used.has(file.id)&&file.object_key?.startsWith(DRIVE_IMAGE_POLICY.ownerId+"/"));
-  if(!available.length)throw new Error("Não há imagens disponíveis no Drive para preparar as ofertas.");
-  const project=db.projects.find(item=>item.id===post.projectId);
-  if(!project)throw new Error("Projeto ROVIX não encontrado.");
-  for(const file of available.slice(0,12)){
-    const raw=await s3().send(new GetObjectCommand({Bucket:R2_BUCKET,Key:file.object_key}));
-    const bytes=Buffer.from(await raw.Body.transformToByteArray());
-    const candidate={...post,driveFileId:file.id,driveFileName:file.name,driveHasExistingText:false,visualSource:"rovix-drive://"+file.id};
-    const final=await renderArtworkBuffer(candidate,project,bytes);
-    candidate.visualFingerprint=await imageFingerprint(final);
-    try{await assertUniqueArtwork(candidate,db)}catch(error){
-      if(!/visualmente semelhante|fundo ja utilizado/.test(error.message))throw error;
-      continue;
-    }
-    const key="social-agent/drive/"+post.id+"-"+crypto.randomBytes(6).toString("hex")+".jpg";
-    await s3().send(new PutObjectCommand({Bucket:R2_BUCKET,Key:key,Body:final,ContentType:"image/jpeg"}));
-    Object.assign(post,candidate,{imageKey:key,imageUrl:"",artStatus:"ready",lastError:"",artError:""});
-    return;
-  }
-  throw new Error("Não foi possível preparar uma arte diferente para a oferta.");
+
+  const response = await fetch(photo, {signal:AbortSignal.timeout(12000)});
+  if (!response.ok) throw new Error("Não foi possível carregar a foto do anúncio.");
+  const jpeg = await sharp(Buffer.from(await response.arrayBuffer())).rotate().resize(1080,1080,{
+    fit:"contain",background:"#ffffff"
+  }).flatten({background:"#ffffff"}).jpeg({quality:91}).toBuffer();
+
+  const candidate = {...post,visualSource:photo,visualFingerprint:await imageFingerprint(jpeg)};
+  const oldDriveFields = ["driveFileId","driveFileName","driveCycle","driveHasExistingText"];
+  for (const field of oldDriveFields) delete candidate[field];
+  await assertUniqueArtwork(candidate, db);
+  const key = "social-agent/media/" + post.id + "-" + crypto.randomUUID() + ".jpg";
+  await s3().send(new PutObjectCommand({Bucket:R2_BUCKET,Key:key,Body:jpeg,ContentType:"image/jpeg"}));
+  for (const field of oldDriveFields) delete post[field];
+  Object.assign(post,candidate,{imageKey:key,imageUrl:"",affiliatePhoto:photo,artStatus:"ready",lastError:"",artError:""});
 }
 async function prepareManualArtwork({db,catalog,file,virtual,seed,id:idFn,dryRun=false}){
   if(!isApprovedDriveCatalog(catalog))throw new Error("Pasta ROVIX inválida");
