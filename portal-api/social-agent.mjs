@@ -189,6 +189,15 @@ async function loadDb(){
     const test={id:"drive-test-20261002",projectId:"rovix",projectName:"ROVIX Automation",title:"Teste: imagens do Drive",caption:"",status:"draft",scheduledAt:"",createdAt:new Date().toISOString(),generatedBy:"agent",artStatus:"pending",isDriveTest:true};
     db.posts.unshift(test);db.meta.driveTest20261002={id:test.id,at:new Date().toISOString()};changed=true;
   }
+  if(!db.meta.affiliateOffers20261222){
+    for(const [title,link,imageUrl] of ADDITIONAL_AFFILIATE_OFFERS){
+      const alreadyQueued=db.posts.some(post=>!["deleted","cancelled","rejected"].includes(post.status)&&String(post.caption||"").includes(link));
+      if(alreadyQueued)continue;
+      db.posts.unshift({id:id("oferta"),projectId:"rovix",projectName:"ROVIX Automation",title,caption:title+"\n\n"+link+"\n\nA ROVIX pode receber comissão pela compra.",imageUrl,artStatus:"uploaded",scheduledAt:"",status:"draft",createdAt:new Date().toISOString()});
+    }
+    db.meta.affiliateOffers20261222=true;
+    changed=true;
+  }
   if(changed)await saveDb(db);return db;
 }
 function json(res,status,data,extra={}){res.writeHead(status,{"Content-Type":"application/json; charset=utf-8","Cache-Control":"no-store","X-Content-Type-Options":"nosniff",...extra});res.end(JSON.stringify(data))}
@@ -902,12 +911,41 @@ async function api(req,res,u){
   return json(res,404,{error:"Rota social não encontrada"});
 }
 
+const ADDITIONAL_AFFILIATE_OFFERS = [
+  [
+    "Multímetro digital Minipa ET-1002",
+    "https://meli.la/1DEFRAp",
+    "https://http2.mlstatic.com/D_NQ_NP_710437-MLB116549738426_092026-P.webp"
+  ],
+  [
+    "Kit crimpador com 1.200 terminais ilhós",
+    "https://meli.la/21TxXiL",
+    "https://http2.mlstatic.com/D_NQ_NP_968636-MLB114711903752_082026-P.webp"
+  ],
+  [
+    "Alicate amperímetro UNI-T UT210E",
+    "https://meli.la/1LzmkLS",
+    "https://http2.mlstatic.com/D_NQ_NP_975132-CBT118833365717_102026-O-alicate-amperimetro-digital-uni-t-ut210e-100a.webp"
+  ],
+  [
+    "Alicate desencapador Vonder",
+    "https://meli.la/2ehFD8R",
+    "https://http2.mlstatic.com/D_NQ_NP_691131-MLA95500288308_102025-O.webp"
+  ],
+  [
+    "Paquímetro digital Starrett 150 mm",
+    "https://meli.la/1f76Y1T",
+    "https://http2.mlstatic.com/D_NQ_NP_892617-MLA99994358923_112025-O.webp"
+  ]
+];
+
 const BASE_AFFILIATE_OFFERS = [
   ["Parafusadeira The Black Tools 21 V", "https://meli.la/28Jz3iM", "https://http2.mlstatic.com/D_NQ_NP_660718-MLA99503122958_112025-P.webp"],
   ["Parafusadeira The Black Tools com duas baterias", "https://meli.la/11eKiBQ", "https://http2.mlstatic.com/D_NQ_NP_981459-MLA117136184907_092026-P.webp"],
   ["WAP WL 1800", "https://meli.la/1VyzkAC", "https://http2.mlstatic.com/D_NQ_NP_914656-MLA112812146736_072026-P.webp"],
   ["Mini soprador Davely", "https://meli.la/2CEZu5Y", "https://http2.mlstatic.com/D_NQ_NP_603440-MLA116195685361_082026-P.webp"],
   ["Parafusadeira Lith 12 V", "https://meli.la/2jpRh5E", "https://http2.mlstatic.com/D_NQ_NP_673901-MLB93588642268_102025-P.webp"],
+  ...ADDITIONAL_AFFILIATE_OFFERS,
 ];
 
 async function affiliateOffersPage(res) {
