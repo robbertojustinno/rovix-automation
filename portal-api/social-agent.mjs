@@ -1,5 +1,6 @@
 import {imageInventory} from "./social-image-inventory.mjs";
 import {VISUAL_PROFILE_DEFAULT,validateVisualProfile,profileSignature,applyVisualProfile} from "./social-visual-profile.mjs";
+import {achadinhosHtml,publishAchadinhos} from "./achadinhos.mjs";
 import {publishAffiliateBatch,publishVoicePost} from "./social-voice.mjs";
 import fs from "node:fs";
 import path from "node:path";
@@ -812,12 +813,39 @@ async function verifyManualPreviewFeature(){
     console.error("[Social Agent] Manual previews verification failed:",e.message);
   }
 }
+const ACHADINHOS_KEY = "social-agent/achadinhos.json";
+async function loadAchadinhos() {
+  try {
+    const result = await s3().send(new GetObjectCommand({Bucket:R2_BUCKET,Key:ACHADINHOS_KEY}));
+    return JSON.parse(await readStream(result.Body));
+  } catch (error) {
+    if (error.name === "NoSuchKey") return [];
+    throw error;
+  }
+}
+async function achadinhosApi(req,res) {
+  if (!authed(req)) return json(res,401,{error:"Autenticação obrigatória"});
+  const {requestId} = await body(req);
+  const batches = await loadAchadinhos();
+  let batch;
+  try {
+    batch = publishAchadinhos(batches,BASE_AFFILIATE_OFFERS,String(requestId || ""));
+  } catch (error) {
+    return json(res,400,{error:error.message});
+  }
+  if (!batches.includes(batch)) {
+    await s3().send(new PutObjectCommand({Bucket:R2_BUCKET,Key:ACHADINHOS_KEY,Body:JSON.stringify([...batches,batch]),ContentType:"application/json"}));
+  }
+  return json(res,200,{count:batch.products.length,url:"/social-agent/achadinhos"});
+}
+
 async function api(req,res,u){
   if(u.pathname==="/social-api/auth/status")return json(res,200,{authenticated:authed(req),user:authed(req)?ADMIN_USER:null});
   if(req.method==="POST"&&u.pathname==="/social-api/auth/login"){const d=await body(req);if(d.user!==ADMIN_USER||!verifyPassword(d.password))return json(res,401,{error:"Usuário ou senha inválidos"});const token=makeSession();return json(res,200,{ok:true,user:ADMIN_USER,sessionToken:token},{"Set-Cookie":sessionCookie(token)})}
   if(req.method==="POST"&&u.pathname==="/social-api/auth/logout")return json(res,200,{ok:true},{"Set-Cookie":sessionCookie("",0)});
   if(!authed(req))return json(res,401,{error:"Autenticação obrigatória"});
 
+  if(req.method==="POST"&&u.pathname==="/social-api/achadinhos")return achadinhosApi(req,res);
   const db=await loadDb();
   if(req.method==="POST"&&u.pathname==="/social-api/voice/publish"){
     const d=await body(req);
@@ -1008,6 +1036,15 @@ export async function handleSocialAgent(req,res){
       console.error("[Social Agent] Falha na API",u.pathname,e.message);
       if(!res.headersSent)json(res,500,{error:/^Catálogo da pasta ROVIX|^Pasta ROVIX inválida/.test(e.message||"")?e.message:"Não foi possível concluir a operação no Social Agent. Tente novamente em instantes."});
       else if(!res.writableEnded)res.end();
+    }
+    return true;
+  }
+  if (req.method === "GET" && /^\/social-agent\/achadinhos\/?$/.test(u.pathname)) {
+    try {
+      text(res,200,achadinhosHtml(await loadAchadinhos(),escapeXml),"text/html; charset=utf-8");
+    } catch (error) {
+      console.error("[Social Agent] Falha ao carregar Achadinhos:",error.message);
+      text(res,503,"Achadinhos temporariamente indisponível.");
     }
     return true;
   }

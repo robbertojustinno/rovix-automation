@@ -3,6 +3,7 @@
   function parseCommand(raw) {
     const t = String(raw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
     if (/\b(nao|cancelar|cancele|pare|parar)\b/.test(t)) return {action:'cancel'};
+    if (t === 'achadinho') return {action:'achadinho'};
     if (/^(?:vendas|mercado ?livre)$/.test(t)) return {action:'mercadolivre'};
     if (/^(lia |rovix |por favor )*(faca|faz|crie|criar|gere|gerar) (uma |1 )?(postagem|publicacao|post) manual( agora| por favor)?$/.test(t)) return {action:'publish'};
     if (/\b(gerar|gere|criar|crie)\b/.test(t) && /\b(previas|previa)\b/.test(t)) return {action:'previews'};
@@ -26,7 +27,7 @@
   if (!panel) return;
   const mic = document.getElementById('voiceMic'), input = document.getElementById('voiceText');
   const status = document.getElementById('voiceStatus'), submit = document.getElementById('voiceSend');
-  const help = 'Diga: “faça uma postagem manual” para criar e publicar no Instagram conectado. Diga “vendas” para publicar três ofertas da fila. Outros comandos: “gerar três prévias”, “executar agente agora”, “abrir aprovações”, “abrir calendário”, “abrir automação” ou “abrir criar post”.';
+  const help = 'Diga: “faça uma postagem manual” para criar e publicar no Instagram conectado. Diga “vendas” para publicar três ofertas da fila. Diga “achadinho” para colocar três produtos na página Achadinhos. Outros comandos: “gerar três prévias”, “executar agente agora”, “abrir aprovações”, “abrir calendário”, “abrir automação” ou “abrir criar post”.';
   const report = text => { status.textContent = text; };
   let recognition = null, listening = false, busy = false, heard = false;
   function resetMic() { listening = false; mic.textContent = '🎙 Falar comando'; mic.setAttribute('aria-pressed','false'); }
@@ -47,6 +48,15 @@
         const result = await api('/voice/publish', {method:'POST',body:JSON.stringify({requestId})});
         S.posts = await api('/posts'); window.view('dash');
         report('Postagem publicada no Instagram. ID: ' + result.post.metaMediaId);
+      }
+      if (command.action === 'achadinho') {
+        const requestId = window.crypto.randomUUID();
+        const result = await api('/achadinhos', {method:'POST',body:JSON.stringify({requestId})});
+        report(result.count + ' produtos publicados na página Achadinhos.');
+        const link = document.createElement('a');
+        link.href = result.url;
+        link.textContent = ' Abrir Achadinhos';
+        status.append(link);
       }
       if (command.action === 'mercadolivre') {
         report('Preparando três ofertas do Mercado Livre para publicar no Instagram…');
