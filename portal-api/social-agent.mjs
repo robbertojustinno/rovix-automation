@@ -1,6 +1,6 @@
 import {imageInventory} from "./social-image-inventory.mjs";
 import {VISUAL_PROFILE_DEFAULT,validateVisualProfile,profileSignature,applyVisualProfile} from "./social-visual-profile.mjs";
-import {publishVoicePost} from "./social-voice.mjs";
+import {publishAffiliateBatch,publishVoicePost} from "./social-voice.mjs";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -482,6 +482,34 @@ async function prepareDriveArtwork(post,db,catalog){
   delete post.artJobId;delete post.nextArtRetryAt;
   console.log("[Social Agent] Imagem do Drive pronta:",post.id,file.name,"ciclo",cycle);
 }
+async function prepareAffiliateArtwork(post,db){
+  if(post.imageKey||post.imageUrl&&!/\/(brand\.png|logo\.jpg)(?:$|\?)/i.test(post.imageUrl)){
+    await assertUniqueArtwork(post,db);
+    return;
+  }
+  const catalog=await loadDriveCatalog();
+  const used=new Set(db.posts.map(item=>item.driveFileId));
+  const available=(catalog.files||[]).filter(file=>!used.has(file.id)&&file.object_key?.startsWith(DRIVE_IMAGE_POLICY.ownerId+"/"));
+  if(!available.length)throw new Error("Não há imagens disponíveis no Drive para preparar as ofertas.");
+  const project=db.projects.find(item=>item.id===post.projectId);
+  if(!project)throw new Error("Projeto ROVIX não encontrado.");
+  for(const file of available.slice(0,12)){
+    const raw=await s3().send(new GetObjectCommand({Bucket:R2_BUCKET,Key:file.object_key}));
+    const bytes=Buffer.from(await raw.Body.transformToByteArray());
+    const candidate={...post,driveFileId:file.id,driveFileName:file.name,driveHasExistingText:false,visualSource:"rovix-drive://"+file.id};
+    const final=await renderArtworkBuffer(candidate,project,bytes);
+    candidate.visualFingerprint=await imageFingerprint(final);
+    try{await assertUniqueArtwork(candidate,db)}catch(error){
+      if(!/visualmente semelhante|fundo ja utilizado/.test(error.message))throw error;
+      continue;
+    }
+    const key="social-agent/drive/"+post.id+"-"+crypto.randomBytes(6).toString("hex")+".jpg";
+    await s3().send(new PutObjectCommand({Bucket:R2_BUCKET,Key:key,Body:final,ContentType:"image/jpeg"}));
+    Object.assign(post,candidate,{imageKey:key,imageUrl:"",artStatus:"ready",lastError:"",artError:""});
+    return;
+  }
+  throw new Error("Não foi possível preparar uma arte diferente para a oferta.");
+}
 async function prepareManualArtwork({db,catalog,file,virtual,seed,id:idFn,dryRun=false}){
   if(!isApprovedDriveCatalog(catalog))throw new Error("Pasta ROVIX inválida");
   if(!file?.object_key||!file.object_key.startsWith(DRIVE_IMAGE_POLICY.ownerId+"/"))throw new Error("Imagem fora da pasta autorizada");
@@ -780,7 +808,7 @@ async function api(req,res,u){
     if(publishingBusy)return json(res,409,{error:"Há outra publicação em andamento. Aguarde."});
     publishingBusy=true;
     try{
-      const post=await publishVoicePost({id,saveDb,publish,
+      const deps={id,saveDb,publish,prepare:prepareAffiliateArtwork,
         preflight:async db=>{
           if(!metaConfigured())throw new Error("Instagram ainda não configurado");
           if(db.meta.apiAccessBlocked)throw new Error("Acesso à API da Meta bloqueado");
@@ -789,7 +817,13 @@ async function api(req,res,u){
         },
         generate:db=>generateManualPreviewBatch({loadDriveCatalog,prepareManualArtwork,saveDb,id},db,1),
         onError:(db,e)=>{if(isMetaActionLimit(e))db.meta.publishCooldownUntil=cooldownDate(e);else if(/API access blocked/i.test(e.message||""))db.meta.apiAccessBlocked={at:new Date().toISOString(),code:e.metaCode||null};}
-      },db,String(d.requestId||""));
+      };
+      const requestId=String(d.requestId||"");
+      if(d.mode==="mercadolivre"){
+        const batch=await publishAffiliateBatch(deps,db,requestId);
+        return json(res,200,{batch,network:"instagram"});
+      }
+      const post=await publishVoicePost(deps,db,requestId);
       return json(res,201,{post,published:true,network:"instagram"});
     }catch(e){return json(res,400,{error:e.message})}finally{publishingBusy=false}
   }
