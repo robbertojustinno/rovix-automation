@@ -903,11 +903,11 @@ async function api(req,res,u){
 }
 
 const BASE_AFFILIATE_OFFERS = [
-  ["Parafusadeira The Black Tools 21 V", "https://meli.la/28Jz3iM"],
-  ["Parafusadeira The Black Tools com duas baterias", "https://meli.la/11eKiBQ"],
-  ["WAP WL 1800", "https://meli.la/1VyzkAC"],
-  ["Mini soprador Davely", "https://meli.la/2CEZu5Y"],
-  ["Parafusadeira Lith 12 V", "https://meli.la/2jpRh5E"],
+  ["Parafusadeira The Black Tools 21 V", "https://meli.la/28Jz3iM", "https://http2.mlstatic.com/D_NQ_NP_660718-MLA99503122958_112025-P.webp"],
+  ["Parafusadeira The Black Tools com duas baterias", "https://meli.la/11eKiBQ", "https://http2.mlstatic.com/D_NQ_NP_981459-MLA117136184907_092026-P.webp"],
+  ["WAP WL 1800", "https://meli.la/1VyzkAC", "https://http2.mlstatic.com/D_NQ_NP_914656-MLA112812146736_072026-P.webp"],
+  ["Mini soprador Davely", "https://meli.la/2CEZu5Y", "https://http2.mlstatic.com/D_NQ_NP_603440-MLA116195685361_082026-P.webp"],
+  ["Parafusadeira Lith 12 V", "https://meli.la/2jpRh5E", "https://http2.mlstatic.com/D_NQ_NP_673901-MLB93588642268_102025-P.webp"],
 ];
 
 async function affiliateOffersPage(res) {
@@ -928,27 +928,32 @@ async function affiliateOffersPage(res) {
   for (const [name, link] of BASE_AFFILIATE_OFFERS) {
     if (!offers.has(link)) offers.set(link, name);
   }
-  const cards = [...offers].map(([link,name]) => `<li><a href="${escapeXml(link)}" rel="sponsored"><strong>${escapeXml(name)}</strong><span>Ver no Mercado Livre ↗</span></a></li>`).join("");
-  text(res,200,`<!doctype html>
+  const photos = new Map(BASE_AFFILIATE_OFFERS.map(([, link, photo]) => [link, photo]));
+  const cards = [...offers].map(([link, name]) => {
+    const photo = photos.get(link);
+    return `<li class="card">${photo ? `<img class="photo" src="${escapeXml(photo)}" alt="${escapeXml(name)}" decoding="async">` : ""}<div class="details"><h2>${escapeXml(name)}</h2><a class="cta" href="${escapeXml(link)}" rel="sponsored">Ver no Mercado Livre <span aria-hidden="true">↗</span></a></div></li>`;
+  }).join("");
+  text(res, 200, `<!doctype html>
 <html lang="pt-BR">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Ofertas | ROVIX Automation</title>
-<style>
-:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#101819;color:#f2f8f7}
-body{margin:0}main{max-width:36rem;margin:auto;padding:3rem 1.25rem}
-header img{width:7rem;height:auto}h1{font-size:clamp(2rem,8vw,3rem);line-height:1.1}
-p{color:#bbcaca;line-height:1.5}ul{padding:0;list-style:none;display:grid;gap:.75rem}
-a{display:grid;gap:.45rem;padding:1rem;border:1px solid #405658;border-radius:.6rem;background:#192627;color:#f2f8f7;text-decoration:none}
-a span{color:#9bead8}a:hover,a:focus-visible{border-color:#9bead8;outline-offset:3px}
-</style>
+<meta name="description" content="Ferramentas selecionadas pela ROVIX Automation no Mercado Livre.">
+<title>Ofertas ROVIX | Ferramentas</title>
+<link rel="icon" href="/social-agent/emblem.png" type="image/png">
+<style>:root{font-family:system-ui,sans-serif;background:#eef1f5;color:#101a2c}*{box-sizing:border-box}body{margin:0}.top{background:#0b1424;color:white}.wrap,main{max-width:1130px;margin:auto;padding-inline:24px}.brand{display:flex;align-items:center;gap:12px;padding-block:18px;border-bottom:1px solid #29354a}.brand img{width:46px;height:46px;object-fit:contain}.brand strong{letter-spacing:.12em}.hero{padding-block:45px 60px;background:radial-gradient(ellipse at 85% 100%,#233c65,transparent 60%)}h1{font-size:clamp(2.2rem,7vw,4.25rem);line-height:1.06;margin:0;letter-spacing:-.045em}.hero p{color:#c6d3e5;font-size:1.1rem;margin-bottom:0}.offers{list-style:none;padding:0;margin:28px 0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,260px),1fr));gap:20px}.card{background:white;border:1px solid #dce2ec;border-radius:16px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 6px 16px #14264a0b}.photo{width:100%;height:220px;object-fit:contain;padding:18px;background:#fff;border-bottom:1px solid #eef1f5}.details{padding:20px;display:flex;flex:1;flex-direction:column;gap:16px}.details h2{font-size:1.08rem;margin:0;line-height:1.4}.cta{margin-top:auto;display:flex;justify-content:space-between;gap:8px;background:#ffdf38;color:#15120a;padding:13px 15px;border-radius:9px;text-decoration:none;font-weight:700}.cta:hover{background:#f3ce20}.cta:focus-visible{outline:3px solid #1d55a0;outline-offset:3px}footer{padding:0 0 32px;color:#495773;font-size:.9rem}</style>
 </head>
-<body><main>
-<header><img src="/social-agent/brand.png" alt="ROVIX Automation"><h1>Ofertas no Mercado Livre</h1></header>
-<ul>${cards}</ul>
-<p>Os links são de afiliado. A ROVIX pode receber comissão pelas compras.</p>
-</main></body></html>`,"text/html; charset=utf-8");
+<body>
+<header class="top">
+  <div class="brand wrap"><img src="/social-agent/emblem.png" alt=""><strong>ROVIX AUTOMATION</strong></div>
+  <div class="hero"><div class="wrap"><h1>Ofertas ROVIX</h1><p>Ferramentas para oficina, bancada e manutenção no Mercado Livre.</p></div></div>
+</header>
+<main>
+  <ul class="offers" aria-label="Produtos">${cards}</ul>
+  <footer>Os links são de afiliado. A ROVIX pode receber comissão pelas compras.</footer>
+</main>
+</body>
+</html>`, "text/html; charset=utf-8");
 }
 
 export async function handleSocialAgent(req,res){
