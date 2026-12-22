@@ -291,8 +291,9 @@ async function publish(post){
   if(["cancelled","deleted","rejected"].includes(post.status))throw new Error("Postagem cancelada ou rejeitada");
   if(post.artStatus&&!["ready","uploaded"].includes(post.artStatus))throw new Error("Arte final ainda não está pronta");
   const db=await loadDb();await assertUniqueArtwork(post,db);await saveDb(db);
+  const story=Boolean(post.affiliateAttempt&&post.affiliateStoryPhoto);
   const caption=post.affiliateAttempt?String(post.caption||"").replace(/https:\/\/meli\.la\/[a-z0-9]+\b/gi,"").trim()+"\n\nConfira em Ofertas ROVIX, no link da bio. Link de afiliado.":post.caption||"";
-  const c=metaCfg(),url=await mediaUrl(post);const created=await metaFetch(c.ig+"/media",{method:"POST",params:{image_url:url,caption}});if(!created.id)throw new Error("A Meta não retornou o ID do container");await waitContainer(created.id);const pub=await metaFetch(c.ig+"/media_publish",{method:"POST",params:{creation_id:created.id}});if(!pub.id)throw new Error("A Meta não retornou o ID da publicação");return{...pub,containerId:created.id}
+  const c=metaCfg(),url=await mediaUrl(post);const created=await metaFetch(c.ig+"/media",{method:"POST",params:story?{image_url:url,media_type:"STORIES"}:{image_url:url,caption}});if(!created.id)throw new Error("A Meta não retornou o ID do container");await waitContainer(created.id);const pub=await metaFetch(c.ig+"/media_publish",{method:"POST",params:{creation_id:created.id}});if(!pub.id)throw new Error("A Meta não retornou o ID da publicação");return{...pub,containerId:created.id}
 }
 async function uploadImage(data){const m=String(data.dataUrl||"").match(/^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/);if(!m)throw new Error("Imagem inválida. Use JPG, PNG ou WEBP");const b=Buffer.from(m[2],"base64");if(b.length>8*1024*1024)throw new Error("Imagem maior que 8 MB");const ext=m[1]==="image/jpeg"?"jpg":m[1].split("/")[1],key="social-agent/media/"+Date.now()+"-"+crypto.randomBytes(6).toString("hex")+"."+ext;await s3().send(new PutObjectCommand({Bucket:R2_BUCKET,Key:key,Body:b,ContentType:m[1]}));return key}
 function id(p="id"){return p+"-"+Date.now()+"-"+crypto.randomBytes(3).toString("hex")}
@@ -496,16 +497,25 @@ async function prepareAffiliateArtwork(post, db) {
   const link = String(post.caption || "").match(/https:\/\/meli\.la\/[a-z0-9]+\b/i)?.[0];
   const photo = BASE_AFFILIATE_OFFERS.find(([, offerLink]) => offerLink === link)?.[2];
   if (!photo) throw new Error("A oferta precisa da foto correspondente ao anúncio no catálogo ROVIX.");
-  if (post.imageKey && post.affiliatePhoto === photo) {
+  if (post.imageKey && post.affiliateStoryPhoto === photo) {
     await assertUniqueArtwork(post, db);
     return;
   }
 
   const response = await fetch(photo, {signal:AbortSignal.timeout(12000)});
   if (!response.ok) throw new Error("Não foi possível carregar a foto do anúncio.");
-  const jpeg = await sharp(Buffer.from(await response.arrayBuffer())).rotate().resize(1080,1080,{
-    fit:"contain",background:"#ffffff"
-  }).flatten({background:"#ffffff"}).jpeg({quality:91}).toBuffer();
+  const photoImage = await sharp(Buffer.from(await response.arrayBuffer())).rotate()
+    .resize(1000,1150,{fit:"contain",background:"#ffffff"}).flatten({background:"#ffffff"})
+    .jpeg({quality:92}).toBuffer();
+  const labels = Buffer.from(`<svg xmlns="http://www.w3.org/2000/svg" width="1080" height="1920">
+    <rect width="1080" height="1920" fill="#0b1424"/>
+    <text x="540" y="294" text-anchor="middle" fill="#ffffff" font-family="sans-serif" font-size="68" font-weight="700">Ofertas ROVIX</text>
+    <rect x="110" y="1570" width="860" height="115" rx="28" fill="#ffdf38"/>
+    <text x="540" y="1642" text-anchor="middle" fill="#101a2c" font-family="sans-serif" font-size="43" font-weight="700">Confira no link da bio</text>
+    <text x="540" y="1740" text-anchor="middle" fill="#e0e9f5" font-family="sans-serif" font-size="30">Link de afiliado · A ROVIX pode receber comissão</text>
+  </svg>`);
+  const jpeg = await sharp(labels).composite([{input:photoImage,left:40,top:365}])
+    .jpeg({quality:91}).toBuffer();
 
   const candidate = {...post,visualSource:photo,visualFingerprint:await imageFingerprint(jpeg)};
   const oldDriveFields = ["driveFileId","driveFileName","driveCycle","driveHasExistingText"];
@@ -514,7 +524,7 @@ async function prepareAffiliateArtwork(post, db) {
   const key = "social-agent/media/" + post.id + "-" + crypto.randomUUID() + ".jpg";
   await s3().send(new PutObjectCommand({Bucket:R2_BUCKET,Key:key,Body:jpeg,ContentType:"image/jpeg"}));
   for (const field of oldDriveFields) delete post[field];
-  Object.assign(post,candidate,{imageKey:key,imageUrl:"",affiliatePhoto:photo,artStatus:"ready",lastError:"",artError:""});
+  Object.assign(post,candidate,{imageKey:key,imageUrl:"",affiliateStoryPhoto:photo,artStatus:"ready",lastError:"",artError:""});
 }
 async function prepareManualArtwork({db,catalog,file,virtual,seed,id:idFn,dryRun=false}){
   if(!isApprovedDriveCatalog(catalog))throw new Error("Pasta ROVIX inválida");
