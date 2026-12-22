@@ -3,7 +3,7 @@
   function parseCommand(raw) {
     const t = String(raw || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().replace(/[^a-z0-9 ]/g, ' ').replace(/\s+/g, ' ').trim();
     if (/\b(nao|cancelar|cancele|pare|parar)\b/.test(t)) return {action:'cancel'};
-    if (/^mercado ?livre$/.test(t)) return {action:'mercadolivre'};
+    if (/^(?:vendas|mercado ?livre)$/.test(t)) return {action:'mercadolivre'};
     if (/^(lia |rovix |por favor )*(faca|faz|crie|criar|gere|gerar) (uma |1 )?(postagem|publicacao|post) manual( agora| por favor)?$/.test(t)) return {action:'publish'};
     if (/\b(gerar|gere|criar|crie)\b/.test(t) && /\b(previas|previa)\b/.test(t)) return {action:'previews'};
     if (/^(lia |rovix |por favor )*(executar|execute|rodar|rode) (o )?agente( agora| hoje)?$/.test(t)) return {action:'run'};
@@ -26,7 +26,7 @@
   if (!panel) return;
   const mic = document.getElementById('voiceMic'), input = document.getElementById('voiceText');
   const status = document.getElementById('voiceStatus'), submit = document.getElementById('voiceSend');
-  const help = 'Diga: “faça uma postagem manual” para criar e publicar no Instagram conectado. Diga “mercadolivre” para publicar três ofertas da fila. Outros comandos: “gerar três prévias”, “executar agente agora”, “abrir aprovações”, “abrir calendário”, “abrir automação” ou “abrir criar post”.';
+  const help = 'Diga: “faça uma postagem manual” para criar e publicar no Instagram conectado. Diga “vendas” para publicar três ofertas da fila. Outros comandos: “gerar três prévias”, “executar agente agora”, “abrir aprovações”, “abrir calendário”, “abrir automação” ou “abrir criar post”.';
   const report = text => { status.textContent = text; };
   let recognition = null, listening = false, busy = false, heard = false;
   function resetMic() { listening = false; mic.textContent = '🎙 Falar comando'; mic.setAttribute('aria-pressed','false'); }
