@@ -102,7 +102,8 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
     try {
       const started = Date.now();
       previousOverview = await readState('overview');
-      if (Date.parse(previousOverview?.value.retryAt || '') > started) return;
+      const coolingDown = Date.parse(previousOverview?.value.retryAt || '') > started;
+      if (coolingDown && previousOverview.value.inventory) return;
       const files = await videos();
       stockFiles = files;
       console.info('Palavra Viva: vídeos elegíveis na pasta:',files.length);
@@ -115,6 +116,12 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
       }
       lease = await writeState('lease',{until:Date.now()+5*60000},lock?.etag || null);
       if (!lease) return;
+      if (coolingDown) {
+        overview.status = 'error';
+        overview.retryAt = previousOverview.value.retryAt;
+        overview.throttles = previousOverview.value.throttles;
+        return;
+      }
       const {channel,organizationId} = await channelForVerdade();
       overview.status = channel.isQueuePaused ? 'paused' : files.length ? 'active' : 'empty';
       const {posts} = await graph('query { posts(input:{organizationId:'+JSON.stringify(organizationId)+',filter:{channelIds:['+JSON.stringify(channel.id)+'],status:[scheduled]}},first:20) { edges { node { id dueAt text } } } }');
