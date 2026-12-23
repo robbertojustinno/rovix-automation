@@ -743,7 +743,36 @@ async function publishDueLocked(){
 }
 let dbOperation=Promise.resolve();
 function withSocialDbLock(fn){const task=dbOperation.then(fn,fn);dbOperation=task.catch(()=>{});return task}
-let busy=false;async function automationTick(){if(busy)return;busy=true;try{await withSocialDbLock(async()=>{await ensureDailyContent(false);await prepareArtworkForQueue();await publishDue()})}catch(e){console.error("Social Agent:",e.message)}finally{busy=false}}
+const DECEMBER_SCHEDULE_END = "2026-12-31";
+let decemberQueueVerified = false;
+
+async function completeDecemberSchedule() {
+  const today = saoDate();
+  if (decemberQueueVerified || today >= DECEMBER_SCHEDULE_END) return;
+  const { settings } = await loadDb();
+  if (!settings.enabled || settings.approvalMode !== "auto" || Number(settings.postsPerDay) !== 2) return;
+
+  const days = [];
+  const tomorrow = Date.parse(today + "T00:00:00Z") + 86400000;
+  const end = Date.parse(DECEMBER_SCHEDULE_END + "T00:00:00Z");
+  for (let time = tomorrow; time <= end; time += 86400000) {
+    const day = new Date(time).toISOString().slice(0, 10);
+    await ensureDailyContent(true, day);
+    days.push(day);
+  }
+
+  const { posts } = await loadDb();
+  const coverage = days.map(day => ({
+    date: day,
+    scheduled: posts.filter(post => post.generatedDate === day &&
+      post.generatedBy === "agent" && post.scheduledAt &&
+      ["approved", "published", "publishing"].includes(post.status)).length,
+  }));
+  decemberQueueVerified = coverage.every(day => day.scheduled >= 2);
+  console.info("[Social Agent] Agenda dezembro:", JSON.stringify(coverage));
+}
+
+let busy=false;async function automationTick(){if(busy)return;busy=true;try{await withSocialDbLock(async()=>{await ensureDailyContent(false);await completeDecemberSchedule();await prepareArtworkForQueue();await publishDue()})}catch(e){console.error("Social Agent:",e.message)}finally{busy=false}}
 setInterval(()=>withSocialDbLock(async()=>{
   if(!metaConfigured())return;const db=await loadDb();
   if(db.meta.apiAccessBlocked||activeCooldown(db))return;
