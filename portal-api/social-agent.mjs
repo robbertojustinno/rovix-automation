@@ -843,10 +843,23 @@ async function achadinhosApi(req,res) {
 
 const RECOMMENDATIONS_KEY = "social-agent/recomendacoes.json";
 
+const RECOMMENDATION_DETAILS = new Map([
+  ["https://meli.la/2hSEqgN", {
+    title: "Mini bolsa tática camuflada com kit de sobrevivência para camping, bege",
+    image: "https://http2.mlstatic.com/D_Q_NP_2X_746241-MLB74286046501_012024-V-mini-bolsa-tatica-camuflada-com-kit-de-sobrevivncia-acampar-bege.webp"
+  }]
+]);
+
+
 async function readRecommendations() {
   try {
     const object = await s3().send(new GetObjectCommand({Bucket:R2_BUCKET,Key:RECOMMENDATIONS_KEY}));
-    return JSON.parse(await readStream(object.Body));
+    const products = JSON.parse(await readStream(object.Body));
+    return products.map(product => {
+      const details = RECOMMENDATION_DETAILS.get(product.link);
+      return details && (!product.image || product.title === "Oferta no Mercado Livre")
+        ? {...product, ...details} : product;
+    });
   } catch (error) {
     if (error.name === "NoSuchKey" || error.$metadata?.httpStatusCode === 404) return [];
     throw error;
