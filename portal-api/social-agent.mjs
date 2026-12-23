@@ -1176,7 +1176,7 @@ export async function handleSocialAgent(req,res){
     return true;
   }
   if(u.pathname.startsWith("/social-api/")){
-    try{if(u.pathname==="/social-api/auth/status")await api(req,res,u);else if(u.pathname==="/social-api/recomendacoes")await withRecommendationLock(()=>api(req,res,u));else await withSocialDbLock(()=>api(req,res,u))}
+    try{if(u.pathname==="/social-api/auth/status"||u.pathname==="/social-api/auth/login"||u.pathname==="/social-api/auth/logout")await api(req,res,u);else if(u.pathname==="/social-api/recomendacoes")await withRecommendationLock(()=>api(req,res,u));else await withSocialDbLock(()=>api(req,res,u))}
     catch(e){
       console.error("[Social Agent] Falha na API",u.pathname,e.message);
       if(!res.headersSent)json(res,500,{error:/^Catálogo da pasta ROVIX|^Pasta ROVIX inválida/.test(e.message||"")?e.message:"Não foi possível concluir a operação no Social Agent. Tente novamente em instantes."});
