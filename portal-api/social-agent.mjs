@@ -921,48 +921,58 @@ function withRecommendationLock(fn) {
   return task;
 }
 
+function completeRecommendation(product) {
+  return typeof product.title === "string" && product.title.trim().length >= 3 &&
+    product.title !== "Oferta no Mercado Livre" &&
+    /^https:\/\/http2\.mlstatic\.com\/D_[a-z0-9_.%-]+$/i.test(product.image || "");
+}
+
 async function recommendationsApi(req,res) {
   const products = await readRecommendations();
   if (req.method === "GET") return json(res,200,{products});
   if (req.method !== "POST") return json(res,405,{error:"Método não permitido."});
-  const {links,allowWithoutDetails} = await body(req,24000);
+  const {links,details} = await body(req,24000);
+  const supplied = new Map((Array.isArray(details) ? details.slice(0,20) : [])
+    .filter(item=>item && typeof item.link==="string")
+    .map(item=>[item.link,{title:String(item.title||"").trim().slice(0,180),image:String(item.image||"").trim()}]));
   const items = [...new Set(String(links || "").trim().split(/\s+/).filter(Boolean))];
   if (!items.length || items.length > 20) return json(res,400,{error:"Cole de 1 a 20 links por publicação."});
-  const existing = new Set(products.map(product=>product.link));
+  const existing = new Map(products.map(product=>[product.link,product]));
   const rejected = [];
   const pending = [];
   let duplicates = 0;
   for (const link of items) {
     if (!/^https:\/\/meli\.la\/[a-z0-9]{3,40}$/i.test(link)) {
       rejected.push({link,error:"Use o link curto de afiliado do Mercado Livre."});
-    } else if (existing.has(link)) {
+    } else if (existing.has(link) && completeRecommendation(existing.get(link))) {
       duplicates++;
     } else {
       pending.push(link);
     }
   }
   const added = [];
-  let withoutDetails = 0;
   for (let index = 0; index < pending.length; index += 5) {
     await Promise.all(pending.slice(index,index+5).map(async link=>{
-      try { added.push(await resolveRecommendation(link)); }
-      catch (error) {
-        const unavailable = error.unavailable || error instanceof TypeError || ["TimeoutError","AbortError"].includes(error.name);
-        if (unavailable && allowWithoutDetails === true) {
-          added.push({title:"Oferta no Mercado Livre",link,image:""});
-          withoutDetails++;
-        } else {
-          rejected.push({link,error:unavailable ? "Não foi possível consultar o anúncio agora. Tente novamente ou autorize a publicação sem os detalhes." : error.message});
+      try {
+        const manual = supplied.get(link);
+        const product = manual ? {link,...manual} : await resolveRecommendation(link);
+        if (!completeRecommendation(product)) {
+          rejected.push({link,needsDetails:true,error:"Preencha o nome e o endereço da foto do anúncio."});
+          return;
         }
+        added.push(product);
+      } catch {
+        rejected.push({link,needsDetails:true,error:"O Mercado Livre não enviou os dados. Complete o nome e a foto, ou tente novamente."});
       }
     }));
   }
   added.sort((a,b)=>pending.indexOf(a.link)-pending.indexOf(b.link));
-  const updated = [...added,...products];
+  const savedLinks = new Set(added.map(product=>product.link));
+  const updated = [...added,...products.filter(product=>!savedLinks.has(product.link))];
   if (added.length) {
     await s3().send(new PutObjectCommand({Bucket:R2_BUCKET,Key:RECOMMENDATIONS_KEY,Body:JSON.stringify(updated),ContentType:"application/json"}));
   }
-  return json(res,200,{products:updated,added:added.length,duplicates,rejected,withoutDetails});
+  return json(res,200,{products:updated,added:added.length,duplicates,rejected});
 }
 
 async function api(req,res,u){
@@ -1161,7 +1171,7 @@ async function affiliateOffersPage(res) {
 export async function handleSocialAgent(req,res){
   const u=new URL(req.url,"http://localhost");
   if(req.method==="GET"&&u.pathname==="/social-agent/recomendacoes.json"){
-    try{json(res,200,{products:await readRecommendations()},{"Access-Control-Allow-Origin":"*"});}
+    try{json(res,200,{products:(await readRecommendations()).filter(completeRecommendation)},{"Access-Control-Allow-Origin":"*"});}
     catch(error){console.error("[Social Agent] Recomendações:",error.message);json(res,503,{error:"Recomendações temporariamente indisponíveis."},{"Access-Control-Allow-Origin":"*"});}
     return true;
   }
