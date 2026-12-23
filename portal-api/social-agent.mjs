@@ -841,12 +841,108 @@ async function achadinhosApi(req,res) {
   return json(res,200,{count:batch.products.length,url:"/social-agent/achadinhos"});
 }
 
+
+const RECOMMENDATIONS_KEY = "social-agent/recomendacoes.json";
+
+async function readRecommendations() {
+  try {
+    const object = await s3().send(new GetObjectCommand({Bucket:R2_BUCKET,Key:RECOMMENDATIONS_KEY}));
+    return JSON.parse(await readStream(object.Body));
+  } catch (error) {
+    if (error.name === "NoSuchKey" || error.$metadata?.httpStatusCode === 404) return [];
+    throw error;
+  }
+}
+
+async function resolveRecommendation(link) {
+  let url = new URL(link);
+  const signal = AbortSignal.timeout(12000);
+  for (let hop = 0; hop < 7; hop++) {
+    if (url.protocol !== "https:" || url.port || url.username || url.password ||
+        !["meli.la","www.mercadolivre.com.br","mercadolivre.com.br","produto.mercadolivre.com.br"].includes(url.hostname)) {
+      throw new Error("O link não abriu um endereço autorizado do Mercado Livre.");
+    }
+    const response = await fetch(url,{redirect:"manual",signal});
+    if ([301,302,303,307,308].includes(response.status) && response.headers.has("location")) {
+      await response.body?.cancel();
+      url = new URL(response.headers.get("location"),url);
+      continue;
+    }
+    if (!response.ok || !/^\/social\/obizushop\/?$/i.test(url.pathname)) {
+      await response.body?.cancel();
+      throw new Error("Não foi possível confirmar um produto no perfil O Bizu Shop.");
+    }
+    const reader = response.body.getReader();
+    let html = "";
+    const decoder = new TextDecoder();
+    try {
+      while (html.length < 1500000) {
+        const {done,value} = await reader.read();
+        if (done) break;
+        html += decoder.decode(value,{stream:true});
+      }
+      html += decoder.decode();
+    } finally { await reader.cancel(); }
+    const featured = html.match(/href\s*=\s*["']([^"']*card-featured[^"']*)["']/i)?.[1];
+    if (!featured) throw new Error("O Mercado Livre não mostrou um produto destacado nesse link.");
+    const productUrl = new URL(featured.replace(/&amp;/g,"&"),url);
+    const slug = productUrl.pathname.match(/^\/([^/]+)\/(?:p|up)\/MLB/i)?.[1] ||
+      productUrl.pathname.match(/^\/MLB-\d+-([^/]+?)(?:-_JM)?$/i)?.[1];
+    if (!slug) throw new Error("Não foi possível identificar o anúncio do produto.");
+    const title = decodeURIComponent(slug).replace(/-/g," ").trim().slice(0,180);
+    if (!title) throw new Error("O produto não tem um título disponível.");
+    const withoutScripts = html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi,"");
+    const image = withoutScripts.match(/<img\b[^>]*\bsrc=["'](https:\/\/http2\.mlstatic\.com\/D_[^"'<>\s]+)["']/i)?.[1] || "";
+    return {title:title[0].toLocaleUpperCase("pt-BR")+title.slice(1),link,image};
+  }
+  throw new Error("O link excedeu o limite de redirecionamentos.");
+}
+
+async function recommendationsApi(req,res) {
+  const products = await readRecommendations();
+  if (req.method === "GET") return json(res,200,{products});
+  if (req.method !== "POST") return json(res,405,{error:"Método não permitido."});
+  const {links} = await body(req,24000);
+  const items = [...new Set(String(links || "").trim().split(/\s+/).filter(Boolean))];
+  if (!items.length || items.length > 20) return json(res,400,{error:"Cole de 1 a 20 links por publicação."});
+  const existing = new Set(products.map(product=>product.link));
+  const rejected = [];
+  const pending = [];
+  let duplicates = 0;
+  for (const link of items) {
+    if (!/^https:\/\/meli\.la\/[a-z0-9]{3,40}$/i.test(link)) {
+      rejected.push({link,error:"Use o link curto de afiliado do Mercado Livre."});
+    } else if (existing.has(link)) {
+      duplicates++;
+    } else {
+      pending.push(link);
+    }
+  }
+  const added = [];
+  for (let index = 0; index < pending.length; index += 5) {
+    await Promise.all(pending.slice(index,index+5).map(async link=>{
+      try { added.push(await resolveRecommendation(link)); }
+      catch (error) {
+        rejected.push({link,error:error instanceof TypeError || ["TimeoutError","AbortError"].includes(error.name)
+          ? "Não foi possível consultar o anúncio agora. Tente novamente." : error.message});
+      }
+    }));
+  }
+  added.sort((a,b)=>pending.indexOf(a.link)-pending.indexOf(b.link));
+  const updated = [...added,...products];
+  if (added.length) {
+    await s3().send(new PutObjectCommand({Bucket:R2_BUCKET,Key:RECOMMENDATIONS_KEY,Body:JSON.stringify(updated),ContentType:"application/json"}));
+  }
+  return json(res,200,{products:updated,added:added.length,duplicates,rejected});
+}
+
 async function api(req,res,u){
   if(u.pathname==="/social-api/auth/status")return json(res,200,{authenticated:authed(req),user:authed(req)?ADMIN_USER:null});
   if(req.method==="POST"&&u.pathname==="/social-api/auth/login"){const d=await body(req);if(d.user!==ADMIN_USER||!verifyPassword(d.password))return json(res,401,{error:"Usuário ou senha inválidos"});const token=makeSession();return json(res,200,{ok:true,user:ADMIN_USER,sessionToken:token},{"Set-Cookie":sessionCookie(token)})}
   if(req.method==="POST"&&u.pathname==="/social-api/auth/logout")return json(res,200,{ok:true},{"Set-Cookie":sessionCookie("",0)});
   if(!authed(req))return json(res,401,{error:"Autenticação obrigatória"});
 
+  if(u.pathname==="/social-api/recomendacoes")return recommendationsApi(req,res);
   if(req.method==="POST"&&u.pathname==="/social-api/achadinhos")return achadinhosApi(req,res);
   const db=await loadDb();
   if(req.method==="POST"&&u.pathname==="/social-api/voice/publish"){
@@ -1032,6 +1128,11 @@ async function affiliateOffersPage(res) {
 
 export async function handleSocialAgent(req,res){
   const u=new URL(req.url,"http://localhost");
+  if(req.method==="GET"&&u.pathname==="/social-agent/recomendacoes.json"){
+    try{json(res,200,{products:await readRecommendations()},{"Access-Control-Allow-Origin":"*"});}
+    catch(error){console.error("[Social Agent] Recomendações:",error.message);json(res,503,{error:"Recomendações temporariamente indisponíveis."},{"Access-Control-Allow-Origin":"*"});}
+    return true;
+  }
   if(u.pathname.startsWith("/social-api/")){
     try{if(u.pathname==="/social-api/auth/status")await api(req,res,u);else await withSocialDbLock(()=>api(req,res,u))}
     catch(e){
