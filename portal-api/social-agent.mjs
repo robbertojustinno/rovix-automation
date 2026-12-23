@@ -895,6 +895,10 @@ async function readRecommendations() {
   }
 }
 
+const mercadoLivreLink = /^https:\/\/meli\.la\/[a-z0-9]{3,40}$/i;
+const shopeeLink = /^https:\/\/s\.shopee\.com\.br\/[a-z0-9]{3,40}$/i;
+const shopeePhoto = /^https:\/\/down-br\.img\.susercontent\.com\/file\/[a-z0-9_.%-]+$/i;
+
 async function resolveRecommendation(link) {
   let url = new URL(link);
   const signal = AbortSignal.timeout(12000);
@@ -953,7 +957,7 @@ function withRecommendationLock(fn) {
 function completeRecommendation(product) {
   return typeof product.title === "string" && product.title.trim().length >= 3 &&
     product.title !== "Oferta no Mercado Livre" &&
-    /^https:\/\/http2\.mlstatic\.com\/D_[a-z0-9_.%-]+$/i.test(product.image || "");
+    (shopeeLink.test(product.link) ? shopeePhoto : /^https:\/\/http2\.mlstatic\.com\/D_[a-z0-9_.%-]+$/i).test(product.image || "");
 }
 
 async function recommendationsApi(req,res) {
@@ -971,8 +975,8 @@ async function recommendationsApi(req,res) {
   const pending = [];
   let duplicates = 0;
   for (const link of items) {
-    if (!/^https:\/\/meli\.la\/[a-z0-9]{3,40}$/i.test(link)) {
-      rejected.push({link,error:"Use o link curto de afiliado do Mercado Livre."});
+    if (!mercadoLivreLink.test(link) && !shopeeLink.test(link)) {
+      rejected.push({link,error:"Use um link curto de afiliado do Mercado Livre ou da Shopee."});
     } else if (existing.has(link) && completeRecommendation(existing.get(link))) {
       duplicates++;
     } else {
@@ -984,7 +988,8 @@ async function recommendationsApi(req,res) {
     await Promise.all(pending.slice(index,index+5).map(async link=>{
       try {
         const manual = supplied.get(link);
-        const product = manual ? {link,...manual} : await resolveRecommendation(link);
+        const product = manual ? {link,...manual} : shopeeLink.test(link)
+          ? {link} : await resolveRecommendation(link);
         if (!completeRecommendation(product)) {
           rejected.push({link,needsDetails:true,error:"Preencha o nome e o endereço da foto do anúncio."});
           return;
