@@ -104,6 +104,7 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
       previousOverview = await readState('overview');
       if (Date.parse(previousOverview?.value.retryAt || '') > started) return;
       const files = await videos();
+      stockFiles = files;
       console.info('Palavra Viva: vídeos elegíveis na pasta:',files.length);
       overview.eligible = files.length;
       if (!files.length) overview.status = 'empty';
@@ -119,7 +120,6 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
       const {posts} = await graph('query { posts(input:{organizationId:'+JSON.stringify(organizationId)+',filter:{channelIds:['+JSON.stringify(channel.id)+'],status:[scheduled]}},first:20) { edges { node { id dueAt text } } } }');
       const pending = posts.edges.map(edge=>edge.node.dueAt).filter(value=>Number.isFinite(Date.parse(value)));
       overview.queue = posts.edges.map(({node})=>({dueAt:node.dueAt,title:String(node.text||'').slice(0,150)})).filter(item=>Number.isFinite(Date.parse(item.dueAt)));
-      stockFiles=files;
       scheduledIds=new Set(posts.edges.map(({node})=>node.id));
       if (channel.isQueuePaused) return;
       const slots = nextSlots(Date.now(),pending,Math.max(0,MAX_PENDING-posts.edges.length));
@@ -170,17 +170,18 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
     } finally {
       if (lease?.etag) {
         try {
-          if(stockFiles && overview.status!=='error'){
+          if(stockFiles){
             try{
               const deadline=Date.now()+25000;
               overview.inventory=await videoInventory(stockFiles,id=>{
                 if(Date.now()>deadline)throw Error('inventory timeout');
                 return readState(id);
-              },scheduledIds,Date.now());
+              },scheduledIds || new Set(),Date.now());
             }catch{ console.warn('Contagem de vídeos indisponível'); }
           }
           const prior = await readState('overview');
           if (overview.status === 'error' && !overview.queue.length) overview.queue = prior?.value.queue || [];
+          if (!overview.inventory && prior?.value.inventory) overview.inventory = prior.value.inventory;
           await writeState('overview',{...overview,checkedAt:new Date().toISOString()},prior?.etag || null);
         } catch (error) {console.warn('Palavra Viva: resumo da fila:',error.name);}
         try {await writeState('lease',{until:0},lease.etag);}
