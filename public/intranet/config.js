@@ -479,6 +479,18 @@ window.ROVIX_HUB_CONFIG = {
       "icon": "⚙️",
       "items": [
         {
+          "name": "ROVIX Cursos",
+          "description": "Quatro trilhas de formação industrial com 20 aulas, exercícios, apostilas e apresentações.",
+          "status": "PRODUÇÃO",
+          "type": "Formação industrial · Sala interativa",
+          "links": [
+            {
+              "label": "Abrir ROVIX Cursos",
+              "url": "/cursos/"
+            }
+          ]
+        },
+        {
           "name": "ROVIX UAP",
           "image": "/images/hub/uap-20261005.webp",
           "description": "Universal Automation Protocol — Protocolo de comunicação industrial desenvolvido pela ROVIX para integração entre equipamentos e redes industriais.",
