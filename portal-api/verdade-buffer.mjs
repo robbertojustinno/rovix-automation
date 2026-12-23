@@ -30,11 +30,24 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
   if (!apiKey || !readFiles) return;
   const headers = {Authorization:'Bearer '+apiKey,'Content-Type':'application/json'};
 
+  function bufferHttpError(response, operation) {
+    const error = new Error(operation + ' HTTP ' + response.status);
+    error.status = response.status;
+    if (response.status === 429) {
+      const header = response.headers.get('Retry-After');
+      const seconds = Number(header);
+      error.retryAt = header && Number.isFinite(seconds)
+        ? Date.now() + Math.max(0, seconds) * 1000
+        : Date.parse(header || '');
+    }
+    return error;
+  }
+
   async function graph(query, variables) {
     const response = await fetch('https://api.buffer.com',{
       method:'POST',headers,body:JSON.stringify({query,variables}),signal:AbortSignal.timeout(20000)
     });
-    if (!response.ok) throw Error('Buffer HTTP '+response.status);
+    if (!response.ok) throw bufferHttpError(response, 'Buffer');
     const {data,errors} = await response.json();
     if (errors?.length || !data) {
       const error = new Error('Buffer GraphQL: '+(errors?.[0]?.extensions?.code || 'sem dados'));
@@ -76,7 +89,7 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
       body:JSON.stringify({url:await signVideo(file.object_key),metadata:{name:file.name,organizationId}}),
       signal:AbortSignal.timeout(28000)
     });
-    if (!response.ok) throw Error('Upload no Buffer HTTP '+response.status);
+    if (!response.ok) throw bufferHttpError(response, 'Upload no Buffer');
     return response.json();
   }
 
@@ -84,10 +97,12 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
   async function fillQueue() {
     if (running) return;
     running = true;
-    let lease, stockFiles, scheduledIds;
+    let lease, stockFiles, scheduledIds, previousOverview;
     const overview = {status:"checking",eligible:null,queue:[],capacity:MAX_PENDING};
     try {
       const started = Date.now();
+      previousOverview = await readState('overview');
+      if (Date.parse(previousOverview?.value.retryAt || '') > started) return;
       const files = await videos();
       console.info('Palavra Viva: vídeos elegíveis na pasta:',files.length);
       overview.eligible = files.length;
@@ -145,6 +160,12 @@ export function startVerdadeQueue({readFiles, signVideo, readState, writeState})
       if (scheduled) console.info('Palavra Viva: vídeos agendados no Buffer:',scheduled);
     } catch (error) {
       overview.status = 'error';
+      if (error.status === 429) {
+        const throttles = Math.min(4, (previousOverview?.value.throttles || 0) + 1);
+        const delay = 10 * 60000 * 2 ** throttles;
+        overview.throttles = throttles;
+        overview.retryAt = new Date(Math.max(Date.now() + delay, error.retryAt || 0)).toISOString();
+      }
       console.warn('Palavra Viva: fila Buffer:',error.message);
     } finally {
       if (lease?.etag) {
