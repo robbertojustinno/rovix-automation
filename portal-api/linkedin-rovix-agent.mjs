@@ -643,7 +643,7 @@ async function api(req,res,u){
 
 export async function handleSocialAgent(req,res){
   const u=new URL(req.url,"http://localhost");
-  if(u.pathname.startsWith("/linkedin-rovix-api/")){if(u.pathname==="/linkedin-rovix-api/auth/status")await api(req,res,u);else await withSocialDbLock(()=>api(req,res,u));return true}
+  if(u.pathname.startsWith("/linkedin-rovix-api/")){if(u.pathname==="/linkedin-rovix-api/auth/status"||u.pathname==="/linkedin-rovix-api/auth/login"||u.pathname==="/linkedin-rovix-api/auth/logout")await api(req,res,u);else await withSocialDbLock(()=>api(req,res,u));return true}
   if(u.pathname==="/linkedin-rovix-agent/emblem.png"){res.writeHead(200,{"Content-Type":"image/png","Cache-Control":"public, max-age=86400"});res.end(EMBLEM_PNG);return true}
   if(u.pathname==="/linkedin-rovix-agent/brand.png"){res.writeHead(200,{"Content-Type":"image/png","Cache-Control":"public, max-age=86400"});res.end(brandPng());return true}
   if(u.pathname==="/linkedin-rovix-agent"){res.writeHead(302,{Location:"/linkedin-rovix-agent/"});res.end();return true}
