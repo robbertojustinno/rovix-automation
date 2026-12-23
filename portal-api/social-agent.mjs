@@ -868,6 +868,10 @@ async function resolveRecommendation(link) {
       url = new URL(response.headers.get("location"),url);
       continue;
     }
+    if ([403,429,503].includes(response.status)) {
+      await response.body?.cancel();
+      throw Object.assign(new Error("O Mercado Livre não retornou os dados do produto."),{unavailable:true});
+    }
     if (!response.ok || !/^\/social\/obizushop\/?$/i.test(url.pathname)) {
       await response.body?.cancel();
       throw new Error("Não foi possível confirmar um produto no perfil O Bizu Shop.");
@@ -902,7 +906,7 @@ async function recommendationsApi(req,res) {
   const products = await readRecommendations();
   if (req.method === "GET") return json(res,200,{products});
   if (req.method !== "POST") return json(res,405,{error:"Método não permitido."});
-  const {links} = await body(req,24000);
+  const {links,allowWithoutDetails} = await body(req,24000);
   const items = [...new Set(String(links || "").trim().split(/\s+/).filter(Boolean))];
   if (!items.length || items.length > 20) return json(res,400,{error:"Cole de 1 a 20 links por publicação."});
   const existing = new Set(products.map(product=>product.link));
@@ -919,12 +923,18 @@ async function recommendationsApi(req,res) {
     }
   }
   const added = [];
+  let withoutDetails = 0;
   for (let index = 0; index < pending.length; index += 5) {
     await Promise.all(pending.slice(index,index+5).map(async link=>{
       try { added.push(await resolveRecommendation(link)); }
       catch (error) {
-        rejected.push({link,error:error instanceof TypeError || ["TimeoutError","AbortError"].includes(error.name)
-          ? "Não foi possível consultar o anúncio agora. Tente novamente." : error.message});
+        const unavailable = error.unavailable || error instanceof TypeError || ["TimeoutError","AbortError"].includes(error.name);
+        if (unavailable && allowWithoutDetails === true) {
+          added.push({title:"Oferta no Mercado Livre",link,image:""});
+          withoutDetails++;
+        } else {
+          rejected.push({link,error:unavailable ? "Não foi possível consultar o anúncio agora. Tente novamente ou autorize a publicação sem os detalhes." : error.message});
+        }
       }
     }));
   }
@@ -933,7 +943,7 @@ async function recommendationsApi(req,res) {
   if (added.length) {
     await s3().send(new PutObjectCommand({Bucket:R2_BUCKET,Key:RECOMMENDATIONS_KEY,Body:JSON.stringify(updated),ContentType:"application/json"}));
   }
-  return json(res,200,{products:updated,added:added.length,duplicates,rejected});
+  return json(res,200,{products:updated,added:added.length,duplicates,rejected,withoutDetails});
 }
 
 async function api(req,res,u){
