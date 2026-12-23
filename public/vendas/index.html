@@ -74,10 +74,11 @@ offersList.addEventListener("click", async event=>{
     const existing=new Set([...list.querySelectorAll("a.cta")].map(a=>a.href));
     const cards=document.createDocumentFragment();
     for(const {title,link,image} of products){
-      if(!/^https:\/\/meli\.la\/[a-z0-9]+$/i.test(link)||existing.has(link))continue;
+      const isShopee=/^https:\/\/s\.shopee\.com\.br\/[a-z0-9]{3,40}$/i.test(link);
+      if((!isShopee&&!/^https:\/\/meli\.la\/[a-z0-9]+$/i.test(link))||existing.has(link))continue;
       const card=document.createElement("li");
       card.className="card";
-      if(/^https:\/\/http2\.mlstatic\.com\//i.test(image)){
+      if((isShopee?/^https:\/\/down-br\.img\.susercontent\.com\/file\/[a-z0-9_.%-]+$/i:/^https:\/\/http2\.mlstatic\.com\//i).test(image)){
         const photo=document.createElement("img");
         photo.className="photo";
         photo.src=image;
@@ -93,12 +94,17 @@ offersList.addEventListener("click", async event=>{
       anchor.className="cta";
       anchor.href=link;
       anchor.rel="sponsored";
-      anchor.textContent="Ver no Mercado Livre ↗";
+      anchor.textContent=isShopee?"Ver na Shopee ↗":"Ver no Mercado Livre ↗";
       const copyButton=document.createElement("button");
       copyButton.type="button";
       copyButton.className="copy-link";
       copyButton.textContent="Copiar link";
-      details.append(heading,anchor,copyButton);
+      const share=document.createElement("a");
+      share.textContent="WhatsApp";
+      share.href="https://wa.me/?text="+encodeURIComponent(title+" "+link);
+      share.target="_blank";
+      share.rel="noopener";
+      details.append(heading,anchor,copyButton,share);
       card.append(details);
       cards.append(card);
       existing.add(link);
