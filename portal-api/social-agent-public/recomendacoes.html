@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Recomendações | ROVIX</title>
+<style>body{margin:0;background:#0b1424;color:#edf2fa;font:1rem system-ui}main{max-width:740px;margin:auto;padding:32px 20px}a{color:#a3cbff}textarea{box-sizing:border-box;width:100%;min-height:130px;margin:8px 0 14px;padding:12px;border:1px solid #6883aa;border-radius:8px;background:#142238;color:inherit;font:inherit}button{cursor:pointer;padding:9px 14px;border:0;border-radius:8px;background:#b6d6ff;color:#101b30;font:inherit;font-weight:650}button:disabled{opacity:.55}ul{list-style:none;padding:0}li{display:flex;flex-wrap:wrap;align-items:center;gap:12px;padding:14px 0;border-bottom:1px solid #3a4a64}li strong{flex:1 1 220px}</style>
+<main><a href="/social-agent/">Voltar ao Social Agent</a><h1>Recomendações</h1><form id="recommendations" hidden><label for="links">Links de afiliado do O Bizu Shop, um por linha</label><textarea id="links" required placeholder="https://meli.la/..." autocapitalize="off" spellcheck="false"></textarea><button id="publish">Publicar recomendações</button></form><p id="status" role="status" aria-live="polite"></p><p><a href="https://rovixautomation.com.br/vendas/">Abrir vitrine ROVIX</a></p><ul id="published" aria-label="Recomendações publicadas"></ul></main>
+<script>
+const form=document.querySelector('#recommendations');
+const input=document.querySelector('#links');
+const button=document.querySelector('#publish');
+const status=document.querySelector('#status');
+const list=document.querySelector('#published');
+const endpoint='/social-api/recomendacoes';
+async function request(options){
+  const response=await fetch(endpoint,options);
+  const result=await response.json();
+  if(!response.ok)throw new Error(result.error);
+  return result;
+}
+function render(products){
+  list.replaceChildren();
+  for(const product of products){
+    const row=document.createElement('li');
+    const title=document.createElement('strong');
+    title.textContent=product.title;
+    const share=document.createElement('a');
+    share.textContent='WhatsApp';
+    share.href='https://wa.me/?text='+encodeURIComponent(product.title+' '+product.link);
+    share.target='_blank';
+    share.rel='noopener';
+    const copy=document.createElement('button');
+    copy.textContent='Copiar link';
+    copy.addEventListener('click',async()=>{
+      try{await navigator.clipboard.writeText(product.link);status.textContent='Link copiado.';}
+      catch{status.textContent=product.link;}
+    });
+    row.append(title,copy,share);
+    list.append(row);
+  }
+}
+form.addEventListener('submit',async event=>{
+  event.preventDefault();
+  button.disabled=true;
+  status.textContent='Conferindo os links no Mercado Livre…';
+  try{
+    const result=await request({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({links:input.value})});
+    render(result.products);
+    input.value=result.rejected.map(item=>item.link).join('\n');
+    const rejected=result.rejected.map(item=>item.link+' — '+item.error).join(' | ');
+    status.textContent=result.added+' publicado(s). '+result.duplicates+' já cadastrado(s). '+rejected;
+  }catch(error){status.textContent=error.message;}
+  finally{button.disabled=false;}
+});
+request().then(result=>{render(result.products);form.hidden=false;}).catch(error=>{status.textContent=error.message+' Abra o Social Agent para entrar.';});
+</script></html>
