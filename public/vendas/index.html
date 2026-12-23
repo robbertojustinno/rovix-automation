@@ -33,5 +33,49 @@
 <li class="card"><img class="photo" src="https://http2.mlstatic.com/D_NQ_NP_673901-MLB93588642268_102025-P.webp" alt="Parafusadeira Lith 12 V" decoding="async"><div class="details"><h2>Parafusadeira Lith 12 V</h2><a class="cta" href="https://meli.la/2jpRh5E" rel="sponsored">Ver no Mercado Livre <span aria-hidden="true">↗</span></a></div></li></ul>
   <footer>Os links são de afiliado. A ROVIX pode receber comissão pelas compras.</footer>
 </main>
+<p id="recommendations-status" role="status" hidden></p>
+<script>
+(async ()=>{
+  const list=document.querySelector(".offers");
+  const alert=document.querySelector("#recommendations-status");
+  try{
+    const response=await fetch("https://rovix-drive-api.onrender.com/social-agent/recomendacoes.json",{signal:AbortSignal.timeout(12000)});
+    if(!response.ok)throw new Error("Catálogo indisponível");
+    const {products}=await response.json();
+    const existing=new Set([...list.querySelectorAll("a.cta")].map(a=>a.href));
+    const cards=document.createDocumentFragment();
+    for(const {title,link,image} of products){
+      if(!/^https:\/\/meli\.la\/[a-z0-9]+$/i.test(link)||existing.has(link))continue;
+      const card=document.createElement("li");
+      card.className="card";
+      if(/^https:\/\/http2\.mlstatic\.com\//i.test(image)){
+        const photo=document.createElement("img");
+        photo.className="photo";
+        photo.src=image;
+        photo.alt=title;
+        photo.loading="lazy";
+        card.append(photo);
+      }
+      const details=document.createElement("div");
+      details.className="details";
+      const heading=document.createElement("h2");
+      heading.textContent=title;
+      const anchor=document.createElement("a");
+      anchor.className="cta";
+      anchor.href=link;
+      anchor.rel="sponsored";
+      anchor.textContent="Ver no Mercado Livre ↗";
+      details.append(heading,anchor);
+      card.append(details);
+      cards.append(card);
+      existing.add(link);
+    }
+    list.prepend(cards);
+  }catch{
+    alert.textContent="Não foi possível carregar as recomendações recentes.";
+    alert.hidden=false;
+  }
+})();
+</script>
 </body>
 </html>
