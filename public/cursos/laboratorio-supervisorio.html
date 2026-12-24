@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Laboratório de supervisório | ROVIX</title>
+<style>
+:root{color-scheme:dark}*{box-sizing:border-box}body{margin:0;border-top:5px solid #efb778;background:#0c151a;color:#f7f1e8;font:16px/1.55 system-ui,sans-serif}main{width:min(1020px,calc(100% - 36px));margin:24px auto 48px}a{color:#efb778}h1{font:500 clamp(34px,7vw,62px)/1.08 Georgia,serif}h2{margin-top:0;font-size:22px}.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(270px,1fr));gap:15px}section{padding:18px;border:1px solid #39505d;background:#17252e;border-radius:10px;margin:9px 0}button{padding:9px 12px;border-radius:7px;border:1px solid #5b7180;color:#fff;background:#233c48;font:inherit;cursor:pointer}button:disabled{opacity:.55;cursor:default}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid #efb778;outline-offset:3px}.actions{display:flex;flex-wrap:wrap;gap:8px}input[type=range],meter{width:100%;accent-color:#74e1d1}output{font-weight:bold}table{width:100%;border-collapse:collapse}th,td{text-align:left;padding:6px;border-bottom:1px solid #39505d}canvas{width:100%;height:auto;background:#101b22}.amber{color:#ffd39a}p{max-width:67ch}
+</style>
+<main>
+<nav><a href="sala.html?trilha=supervisorio">Voltar ao curso de Elipse E3</a></nav>
+<h1>Laboratório de tanque</h1>
+<p>O simulador representa a comunicação entre um CLP e um supervisório. Use o controle de nível e registre uma amostra após cada mudança. O alarme ativa em 85% e retorna ao normal em 82% ou menos.</p>
+<div class="grid">
+<section><h2>Processo simulado</h2><label for="level">Nível do tanque <output id="set">60%</output></label><input type="range" id="level" min="0" max="100" value="60"><p>O nível do processo pode mudar com a comunicação desligada.</p><div class="actions"><button type="button" id="sample">Registrar amostra</button><button type="button" id="connection" aria-pressed="true">Interromper comunicação</button></div></section>
+<section><h2>Sinótico do operador</h2><label for="meter">Último nível recebido <output id="pv">60%</output></label><meter min="0" max="100" value="60" id="meter"></meter><p id="quality" role="status">Qualidade boa</p><p id="alarm" role="status">Alarme normal</p><button type="button" id="ack" disabled>Reconhecer alarme</button></section>
+</div>
+<section><h2>Tendência do nível</h2><canvas id="trend" width="800" height="230" role="img" aria-label="Gráfico de tendência das amostras válidas. A tabela abaixo apresenta os valores e a qualidade."></canvas>
+<table><caption>Últimas 12 amostras</caption><thead><tr><th scope="col">Ponto</th><th scope="col">Nível</th><th scope="col">Qualidade</th><th scope="col">Alarme</th></tr></thead><tbody id="history"></tbody></table></section>
+<section><h2>Roteiro de teste</h2><ol><li>Registre 80%, 86%, 83% e 82%. Reconheça o alarme após registrar 86%.</li><li>Interrompa a comunicação, mude o processo para 92% e registre outra amostra.</li><li>Restabeleça a comunicação e compare o sinótico e a lacuna da tendência.</li></ol><details><summary>Ver resultado esperado</summary><p>O alarme fica ativo a 86%, continua ativo a 83% e normaliza a 82%. Com comunicação interrompida, o sinótico identifica o dado antigo e o gráfico apresenta uma lacuna. Na recuperação, a indicação atualiza para 92% e um novo alarme fica ativo.</p></details></section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const level=$('level'),set=$('set'),pv=$('pv'),meter=$('meter'),quality=$('quality'),alarm=$('alarm'),ack=$('ack'),connection=$('connection'),trend=$('trend'),history=$('history');
+let online=true,received=60,active=false,acknowledged=false,seq=0;
+const samples=[];
+function state(){return active?(acknowledged?'Ativo reconhecido':'Ativo sem reconhecimento'):'Normal'}
+function draw(){
+ const ctx=trend.getContext('2d');
+ if(!ctx)return;
+ const left=48,right=775,bottom=198,top=20;
+ ctx.clearRect(0,0,800,230);
+ ctx.font='14px system-ui';
+ ctx.lineWidth=1;
+ for(const n of [0,25,50,75,100]){
+  const y=bottom-(bottom-top)*n/100;
+  ctx.fillStyle='#e2e8ec';ctx.fillText(n+'%',5,y+4);
+  ctx.strokeStyle='#3a5260';ctx.beginPath();ctx.moveTo(left,y);ctx.lineTo(right,y);ctx.stroke();
+ }
+ let previous=null;
+ samples.forEach((s,i)=>{
+  if(s.value===null){previous=null;return}
+  const x=left+(right-left)*i/Math.max(1,samples.length-1);
+  const y=bottom-(bottom-top)*s.value/100;
+  ctx.strokeStyle='#77e1d1';ctx.fillStyle='#77e1d1';ctx.lineWidth=3;
+  if(previous){ctx.beginPath();ctx.moveTo(previous.x,previous.y);ctx.lineTo(x,y);ctx.stroke()}
+  ctx.beginPath();ctx.arc(x,y,4,0,Math.PI*2);ctx.fill();previous={x,y};
+ });
+}
+function record(){
+ if(online){
+  received=Number(level.value);
+  if(!active&&received>=85){active=true;acknowledged=false}
+  if(active&&received<=82){active=false;acknowledged=false}
+ }
+ samples.push({seq:++seq,value:online?received:null,quality:online?'Boa':'Indisponível',alarm:online?state():'Último estado: '+state()});
+ if(samples.length>12)samples.shift();
+ history.replaceChildren();
+ for(const s of samples){
+  const tr=document.createElement('tr');
+  for(const v of [s.seq,s.value===null?'—':s.value+'%',s.quality,s.alarm]){
+   const td=document.createElement('td');td.textContent=v;tr.append(td);
+  }
+  history.append(tr);
+ }
+ update();draw();
+}
+function update(){
+ pv.textContent=received+'%';meter.value=received;
+ quality.textContent=online?'Qualidade boa':'Sem comunicação · valor antigo';
+ quality.className=online?'':'amber';
+ alarm.textContent=(online?'Alarme: ':'Último alarme válido: ')+state();
+ alarm.className=active?'amber':'';
+ ack.disabled=!online||!active||acknowledged;
+}
+level.addEventListener('input',()=>{set.textContent=level.value+'%'});
+$('sample').addEventListener('click',record);
+ack.addEventListener('click',()=>{if(online&&active&&!acknowledged){acknowledged=true;update()}});
+connection.addEventListener('click',()=>{
+ online=!online;
+ connection.setAttribute('aria-pressed',String(online));
+ connection.textContent=online?'Interromper comunicação':'Restabelecer comunicação';
+ record();
+});
+record();
+</script>
+</html>
