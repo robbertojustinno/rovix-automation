@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bancada de calibração | ROVIX</title>
+<style>
+:root{color-scheme:dark;--ink:#f5efe7;--gold:#f0bb80;--line:#3b505a;--panel:#18252c}
+*{box-sizing:border-box}body{margin:0;background:#0d151a;border-top:5px solid var(--gold);color:var(--ink);font:16px/1.55 system-ui,sans-serif}main{width:min(1050px,calc(100% - 32px));margin:22px auto 60px}a{color:var(--gold)}h1{font:500 clamp(36px,7vw,65px)/1.04 Georgia,serif}p{max-width:75ch}.panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;margin:16px 0}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(185px,1fr));gap:15px}.field{display:grid;gap:5px}button,input,select{font:inherit;background:#223541;border:1px solid #617784;border-radius:7px;color:var(--ink);padding:8px 10px}button{cursor:pointer}button.primary{background:var(--gold);color:#17120d;font-weight:700}.actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:16px}.notice{color:#8de0cd}.tablewrap{overflow:auto}table{width:100%;border-collapse:collapse;min-width:590px}th,td{padding:8px;text-align:left;border-bottom:1px solid var(--line)}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:3px}
+</style>
+<main>
+<nav><a href="sala.html?trilha=calibracao">Voltar ao curso de Calibração</a></nav>
+<h1>Bancada de calibração 4–20 mA</h1>
+<p>Registre a corrente medida de cada ponto no transmissor simulado de 0 a 2 m. Compare as séries antes e depois do ajuste. A bancada calcula a corrente ideal, o erro e a decisão de cada ponto.</p>
+<form id="form" class="panel">
+<div class="fields">
+<label class="field">Série<select id="phase"><option>Como encontrado</option><option>Como deixado</option></select></label>
+<label class="field">Ponto de ensaio<select id="point"><option value="0">0% · 0,00 m</option><option value="25">25% · 0,50 m</option><option value="50">50% · 1,00 m</option><option value="75">75% · 1,50 m</option><option value="100">100% · 2,00 m</option></select></label>
+<label class="field">Corrente medida (mA)<input id="measured" type="number" required min="0" max="30" step="0.001"></label>
+<label class="field">Limite de erro (mA)<input id="limit" type="number" required min="0.001" max="16" step="0.001" value="0.100"></label>
+<label class="field">Incerteza expandida U (mA)<input id="uncertainty" type="number" required min="0" max="16" step="0.001" value="0.030"></label>
+</div>
+<p>Corrente ideal do ponto <output id="ideal">4,000 mA</output></p>
+<div class="actions"><button class="primary" type="submit">Registrar ponto</button><button type="button" id="example">Preencher caso de exemplo</button></div>
+<p id="message" role="status" class="notice"></p>
+</form>
+<section class="panel"><h2>Ficha de resultados</h2>
+<p>Aceito quando |erro| + U cabe no limite. Fora do limite quando |erro| − U ultrapassa o limite. Se o intervalo cruza ou toca o limite externo, o ponto fica para revisão.</p>
+<div class="tablewrap" tabindex="0" aria-label="Tabela de resultados com rolagem"><table>
+<thead><tr><th scope="col">Série</th><th scope="col">Ponto</th><th scope="col">Ideal</th><th scope="col">Medida</th><th scope="col">Erro</th><th scope="col">Limite / U</th><th scope="col">Decisão</th></tr></thead>
+<tbody id="rows"></tbody></table></div>
+<p id="summary" role="status"></p>
+<div class="actions"><button id="download" type="button" disabled>Baixar ficha CSV</button></div>
+</section>
+<section class="panel"><h2>Roteiro de prática</h2><ol><li>Preencha a série como encontrado nos cinco pontos.</li><li>Em 50%, teste 12,080 mA com limite de 0,100 mA e U de 0,030 mA.</li><li>Mude para como deixado e registre 12,020 mA no mesmo ponto. Compare as decisões.</li></ol>
+<details><summary>Conferir resultado esperado</summary><p>O primeiro ensaio fica em revisão porque |0,080| + 0,030 ultrapassa o limite, mas o intervalo ainda intercepta a região aceitável. O segundo fica aceito pela regra didática, pois |0,020| + 0,030 = 0,050 mA.</p></details>
+</section>
+</main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const [form,phase,point,measured,limit,uncertainty,ideal,message,rows,summary,download]=['form','phase','point','measured','limit','uncertainty','ideal','message','rows','summary','download'].map($);
+const readings=new Map();
+const points=[0,25,50,75,100];
+const phases=['Como encontrado','Como deixado'];
+const fmt=n=>n.toFixed(3).replace('.',',');
+const idealAt=p=>4+16*p/100;
+const integer=n=>Math.round(n*1000);
+function classify(error,cap,u){
+ const magnitude=Math.abs(integer(error)),max=integer(cap),band=integer(u);
+ if(magnitude+band<=max)return 'Aceito';
+ if(magnitude-band>max)return 'Fora do limite';
+ return 'Revisão';
+}
+function reflect(){
+ const p=Number(point.value);
+ ideal.textContent=fmt(idealAt(p))+' mA';
+ const prior=readings.get(phase.value+':'+p);
+ measured.value=prior?prior.measured.toFixed(3):'';
+ message.textContent='';
+}
+function ordered(){
+ return phases.flatMap(series=>points.map(p=>readings.get(series+':'+p)).filter(Boolean));
+}
+function display(r){
+ return [r.series,r.point+'%',fmt(r.ideal),fmt(r.measured),fmt(r.error),fmt(r.limit)+' / '+fmt(r.uncertainty),r.decision];
+}
+function render(){
+ rows.replaceChildren();
+ for(const r of ordered()){
+  const tr=document.createElement('tr');
+  for(const v of display(r)){
+   const td=document.createElement('td');
+   td.textContent=v;
+   tr.append(td);
+  }
+  rows.append(tr);
+ }
+ const count=Object.fromEntries(phases.map(s=>[s,ordered().filter(r=>r.series===s).length]));
+ summary.textContent='Como encontrado: '+count[phases[0]]+'/5 · Como deixado: '+count[phases[1]]+'/5. Correntes e erros em mA.';
+ download.disabled=!readings.size;
+}
+function register(){
+ const p=Number(point.value),target=idealAt(p),reading=Number(measured.value),cap=Number(limit.value),u=Number(uncertainty.value);
+ const error=(integer(reading)-integer(target))/1000;
+ const decision=classify(error,cap,u);
+ readings.set(phase.value+':'+p,{series:phase.value,point:p,ideal:target,measured:reading,error,limit:cap,uncertainty:u,decision});
+ render();
+ message.textContent='Ponto registrado. Erro '+fmt(error)+' mA. Decisão: '+decision+'.';
+}
+form.addEventListener('submit',event=>{event.preventDefault();if(form.reportValidity())register()});
+point.addEventListener('change',reflect);
+phase.addEventListener('change',reflect);
+$('example').addEventListener('click',()=>{point.value='50';phase.value=phases[0];reflect();measured.value='12.080';limit.value='0.100';uncertainty.value='0.030';measured.focus()});
+download.addEventListener('click',()=>{
+ const header=['Série','Ponto','Ideal (mA)','Medida (mA)','Erro (mA)','Limite (mA)','U (mA)','Decisão'];
+ const lines=[header,...ordered().map(r=>[r.series,r.point+'%',fmt(r.ideal),fmt(r.measured),fmt(r.error),fmt(r.limit),fmt(r.uncertainty),r.decision])];
+ const url=URL.createObjectURL(new Blob(['\uFEFF'+lines.map(line=>line.join(';')).join('\r\n')],{type:'text/csv;charset=utf-8'}));
+ const a=document.createElement('a');a.href=url;a.download='ROVIX_Ficha_Calibracao.csv';document.body.append(a);a.click();a.remove();
+ setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+render();
+</script>
+</html>

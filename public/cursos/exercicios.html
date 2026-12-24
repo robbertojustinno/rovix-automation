@@ -12,6 +12,7 @@
 'use strict';
 const courses=JSON.parse(document.getElementById('data').textContent);
 const app=document.getElementById('app');
+const calibrationView=new URLSearchParams(location.search).get('trilha')==='calibracao';
 const key='rovix-exercicios-v1';
 let best={};
 try{best=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{}
@@ -54,7 +55,8 @@ function catalog(){
  el('p',total+' questões comentadas. Pratique por disciplina ou faça um simulado com três questões de cada trilha.',app);
  btn('Iniciar simulado geral',app,()=>start(null,'quick'),true);
  const grid=el('div','',app,'grid');
- for(const c of courses){
+ if(calibrationView){const back=el('a','Ver todas as disciplinas',app);back.href='exercicios.html';}
+ for(const c of calibrationView?courses.filter(course=>course.title.startsWith('Calibração')):courses){
   const card=el('section','',grid,'panel');
   el('h2',c.title,card);
   el('p',c.items.length+' questões disponíveis',card);
