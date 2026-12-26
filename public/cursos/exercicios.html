@@ -13,7 +13,7 @@
 const courses=JSON.parse(document.getElementById('data').textContent);
 const app=document.getElementById('app');
 const track=new URLSearchParams(location.search).get('trilha');
-const focusTitle=track==='calibracao'?'Calibração':track==='comandos'?'Comandos':null;
+const focusTitle=track==='calibracao'?'Calibração':track==='comandos'?'Comandos':track==='clp'?'CLP':null;
 const key='rovix-exercicios-v1';
 let best={};
 try{best=JSON.parse(localStorage.getItem(key)||'{}')||{}}catch{}
