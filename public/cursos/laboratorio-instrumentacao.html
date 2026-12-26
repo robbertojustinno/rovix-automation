@@ -1,0 +1,36 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Bancada de instrumentação | ROVIX</title>
+<style>:root{color-scheme:dark}*{box-sizing:border-box}body{background:#0d151b;color:#faf4ea;max-width:900px;margin:30px auto;padding:0 18px;font:17px/1.5 system-ui}a{color:#f0bb80}h1{font:500 clamp(36px,7vw,65px) Georgia,serif}section{background:#17252e;border:1px solid #3b505a;border-radius:12px;padding:18px;margin:15px 0}.fields{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(190px,1fr))}label{display:grid;gap:6px}button,input,select{font:inherit;padding:9px 12px;background:#244454;color:#fff;border:1px solid #698798;border-radius:7px;min-width:0}button{cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #f0bb80;outline-offset:3px}output{display:block;color:#8be0c8;font-weight:bold}.control{display:block;margin-top:14px}</style>
+<main><a href="sala.html?trilha=instrumentacao">Voltar ao curso</a><h1>Bancada de medição industrial</h1>
+<p>Compare o valor que chega à entrada com o valor em engenharia. Os três exercícios usam modelos simulados.</p>
+<section><label for="mode">Experimento<select id="mode"><option value="loop">Escala 4–20 mA</option><option value="level">Nível hidrostático</option><option value="flow">Vazão por pressão diferencial</option></select></label>
+<form id="form"><div class="fields" id="fields"></div><button class="control">Calcular</button></form>
+<output id="answer" aria-live="polite"></output></section>
+<section><h2>Experimentos sugeridos</h2><ol><li>Converta 13,6 mA na faixa de 0 a 2 m. Confirme o setpoint de 1,20 m do projeto.</li><li>Use 14,715 kPa com densidade de 1.000 kg/m³. Depois reduza a densidade e compare a altura.</li><li>Calcule a vazão para ΔP de 25% com referência de 120 m³/h. Compare com a leitura sem extração de raiz.</li></ol></section></main>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+const modes={
+ loop:{fields:[['min','Limite inferior',0,-1e6,1e6],['max','Limite superior',2,-1e6,1e6],['signal','Corrente (mA)',13.6,4,20]],calculate({min,max,signal}){if(max<=min)return 'O limite superior deve exceder o inferior.';const p=(signal-4)/16;return fmt(min+p*(max-min))+' unidades de engenharia · '+fmt(p*100)+'% da faixa.'}},
+ level:{fields:[['pressure','Pressão da coluna (kPa)',14.715,0,1e5],['density','Densidade (kg/m³)',1000,1,1e5]],calculate({pressure,density}){return fmt(pressure*1000/(density*9.81))+' m de coluna · g = 9,81 m/s².'}},
+ flow:{fields:[['dp','Pressão diferencial (% do máximo)',25,0,100],['flowmax','Vazão máxima (m³/h)',120,0,1e6]],calculate({dp,flowmax}){const rate=Math.sqrt(dp/100);return fmt(rate*flowmax)+' m³/h · '+fmt(rate*100)+'% da vazão máxima.'}}
+};
+const fmt=n=>new Intl.NumberFormat('pt-BR',{maximumFractionDigits:3}).format(n);
+function refresh(){
+ const inputs=$('fields');
+ inputs.replaceChildren();
+ for(const [id,label,value,min,max] of modes[$('mode').value].fields){
+  const wrap=document.createElement('label');wrap.textContent=label;
+  const node=document.createElement('input');Object.assign(node,{id,type:'number',step:'any',min,max,value,required:true});wrap.append(node);inputs.append(wrap);
+ }
+ $('answer').textContent='';
+}
+$('mode').addEventListener('change',refresh);
+$('form').addEventListener('submit',event=>{
+ event.preventDefault();
+ if(!$('form').reportValidity())return;
+ const config=modes[$('mode').value];
+ const readings=Object.fromEntries(config.fields.map(([id])=>[id,Number($(id).value)]));
+ $('answer').textContent=config.calculate(readings);
+});
+refresh();
+</script></html>
