@@ -1,0 +1,37 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Esteira virtual | ROVIX</title>
+<style>:root{color-scheme:dark}body{background:#0e171d;color:#f4f2e8;max-width:760px;margin:30px auto;padding:0 18px;font:17px/1.5 system-ui}a{color:#f0bb80}h1{font:500 clamp(36px,7vw,64px) Georgia,serif}section{background:#17252e;border:1px solid #3b505a;border-radius:12px;padding:18px;margin:15px 0}button{font:inherit;cursor:pointer;padding:9px 12px;margin:4px 2px;background:#244454;color:#fff;border:1px solid #698798;border-radius:7px}button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #f0bb80;outline-offset:3px}output{color:#8be0c8;font-weight:bold}</style>
+<a href="sala.html?trilha=comandos">Voltar ao curso</a><h1>Esteira virtual</h1>
+<p>Simule avanço, retorno, parada e falha de confirmação. Cada clique em avançar o tempo representa um segundo. O prazo de confirmação é de cinco segundos.</p>
+<section>
+<label><input id="enable" type="checkbox" checked> Permissivo válido</label>
+<div><button id="forward">Solicitar avanço</button><button id="reverse">Solicitar retorno</button><button id="stop">Parar</button><button id="ack">Confirmar marcha</button><button id="tick">Avançar 1 s</button><button id="reset">Rearmar</button></div>
+<p>Estado <output id="state"></output></p><p>Tempo sem confirmação <output id="time"></output></p><p id="message" role="status"></p>
+</section>
+<section><h2>Roteiro de teste</h2><ol><li>Solicite avanço e confirme a marcha. Tente solicitar retorno durante o avanço.</li><li>Pare, solicite retorno e deixe passar cinco segundos sem confirmação.</li><li>Rearme. Confira que o modelo volta ao repouso e aguarda uma nova ordem.</li></ol></section>
+<script>
+'use strict';
+const $=id=>document.getElementById(id);
+let order='',confirmed=false,failed=false,seconds=0;
+function update(message){
+ $('state').textContent=failed?'Falha':!order?'Repouso':order+(confirmed?' confirmado':' aguardando retorno');
+ $('time').textContent=seconds+' s';
+ $('message').textContent=message;
+}
+function clearOrder(){order='';confirmed=false;seconds=0}
+function request(direction){
+ if(failed||!$('enable').checked){update('Marcha bloqueada. Confira permissivo e falha.');return}
+ if(order){update(order===direction?'A direção já foi solicitada.':'Direção oposta bloqueada pelo intertravamento.');return}
+ order=direction;confirmed=false;seconds=0;
+ update('Ordem enviada. Confirme a marcha.');
+}
+$('forward').onclick=()=>request('Avanço');
+$('reverse').onclick=()=>request('Retorno');
+$('stop').onclick=()=>{clearOrder();update(failed?'Ordem cancelada. A falha segue registrada.':'Parada confirmada no modelo.')};
+$('ack').onclick=()=>{if(!order){update('Nenhuma ordem pendente.');return}confirmed=true;update('Marcha confirmada.')};
+$('tick').onclick=()=>{if(!order||confirmed){update('Nenhuma confirmação em espera.');return}
+ if(++seconds>=5){clearOrder();seconds=5;failed=true;update('Prazo excedido. Ordem cancelada.')}else update('Aguardando retorno.');
+};
+$('enable').onchange=()=>{if(!$('enable').checked){clearOrder();update('Permissivo perdido. Ordem cancelada.')}else update('Permissivo disponível. Envie uma nova ordem.')};
+$('reset').onclick=()=>{if(!$('enable').checked){update('Rearme bloqueado pelo permissivo.');return}if(!failed){update('Nenhuma falha para rearmar.');return}failed=false;clearOrder();update('Falha rearmada. Aguarda nova ordem.')};
+update('Aguardando comando.');
+</script></html>
