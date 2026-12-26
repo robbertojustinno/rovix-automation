@@ -1,37 +1,96 @@
-<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Esteira virtual | ROVIX</title>
-<style>:root{color-scheme:dark}body{background:#0e171d;color:#f4f2e8;max-width:760px;margin:30px auto;padding:0 18px;font:17px/1.5 system-ui}a{color:#f0bb80}h1{font:500 clamp(36px,7vw,64px) Georgia,serif}section{background:#17252e;border:1px solid #3b505a;border-radius:12px;padding:18px;margin:15px 0}button{font:inherit;cursor:pointer;padding:9px 12px;margin:4px 2px;background:#244454;color:#fff;border:1px solid #698798;border-radius:7px}button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid #f0bb80;outline-offset:3px}output{color:#8be0c8;font-weight:bold}</style>
-<a href="sala.html?trilha=comandos">Voltar ao curso</a><h1>Esteira virtual</h1>
-<p>Simule avanço, retorno, parada e falha de confirmação. Cada clique em avançar o tempo representa um segundo. O prazo de confirmação é de cinco segundos.</p>
-<section>
-<label><input id="enable" type="checkbox" checked> Permissivo válido</label>
-<div><button id="forward">Solicitar avanço</button><button id="reverse">Solicitar retorno</button><button id="stop">Parar</button><button id="ack">Confirmar marcha</button><button id="tick">Avançar 1 s</button><button id="reset">Rearmar</button></div>
-<p>Estado <output id="state"></output></p><p>Tempo sem confirmação <output id="time"></output></p><p id="message" role="status"></p>
+<!doctype html>
+<html lang="pt-BR">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Esteira virtual | ROVIX Cursos</title>
+<style>
+:root{color-scheme:dark;--page:#0d161d;--panel:#172630;--line:#3a5360;--gold:#f0ba80;--green:#96edcc;--muted:#c5d2da}*{box-sizing:border-box}body{margin:0;background:var(--page);color:#f8f3eb;font:16px/1.5 system-ui,sans-serif}main{width:min(1080px,calc(100% - 32px));margin:22px auto 50px}a{color:var(--gold)}h1{font:500 clamp(38px,8vw,72px)/1.05 Georgia,serif;margin:18px 0 10px}h2{font-size:20px;margin:0 0 10px}p{margin:9px 0;color:var(--muted)}.panel{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:17px;margin:15px 0}.controls,.scenarios,.signals{display:flex;gap:9px;flex-wrap:wrap}.scenarios{margin:12px 0}.scenarios label{display:flex;gap:7px;align-items:center;border:1px solid var(--line);padding:7px 11px;border-radius:9px}.controls button{font:inherit;font-weight:700;cursor:pointer;border:1px solid #5d798a;background:#223e4c;color:#fff;padding:10px 14px;border-radius:8px}.controls button.primary{background:var(--green);color:#112b22;border-color:var(--green)}.controls button.stop{background:#672f37;border-color:#ad5960}.controls button:disabled{opacity:.48;cursor:default}button:focus-visible,input:focus-visible,a:focus-visible{outline:2px solid var(--gold);outline-offset:3px}.machine{position:relative;margin:12px 0 16px;height:124px;overflow:hidden;border:1px solid #5a7080;border-radius:12px;background:#101d28}.belt{position:absolute;bottom:22px;left:0;right:0;height:33px;border-top:4px solid #8197a5;border-bottom:4px solid #8197a5;background:repeating-linear-gradient(90deg,#445963 0 14px,#263843 14px 26px);background-size:26px 100%}.piece{position:absolute;bottom:56px;left:calc(50% - 27px);width:54px;height:42px;border:2px solid #eac58e;border-radius:6px;background:linear-gradient(135deg,#dfab65,#925b34);box-shadow:inset 0 0 0 4px #7f512f55}.forward .belt,.reverse .belt{animation:belt .32s linear infinite}.reverse .belt{animation-direction:reverse}.forward .piece,.reverse .piece{animation:piece 2.8s linear infinite}.reverse .piece{animation-direction:reverse}@keyframes belt{to{background-position:26px 0}}@keyframes piece{from{left:-54px}to{left:100%}}@media(prefers-reduced-motion:reduce){.belt,.piece{animation:none!important}}.signals{display:grid;grid-template-columns:repeat(auto-fit,minmax(140px,1fr));margin-bottom:12px}.signal{background:#101e26;border-radius:9px;padding:9px 12px}.signal span{display:block;color:var(--muted);font-size:14px}.signal strong{font-size:17px}.signal[data-on=true] strong{color:var(--green)}.signal[data-alert=true] strong{color:#ffb5ae}.message{min-height:3em;color:var(--gold);font-weight:650}.experiments{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:12px}.experiments article{border-left:3px solid #5c8096;padding:0 10px}.experiments h3{font-size:16px;margin:0}.experiments p{font-size:15px}.settings{margin-top:12px}.settings summary{cursor:pointer;color:var(--muted)}
+</style></head>
+<body><main>
+<a href="sala.html?trilha=comandos">← Voltar ao curso de Comandos Elétricos</a>
+<h1>Bancada da esteira</h1>
+<p>Escolha um teste e ligue a esteira. Observe a ordem enviada, o retorno do motor e o estado da máquina.</p>
+<section class="panel" aria-labelledby="operacao">
+<h2 id="operacao">1. Escolha o teste</h2>
+<div class="scenarios" role="group" aria-label="Cenário do próximo acionamento">
+<label><input type="radio" name="scenario" id="normal" checked> Operação normal</label>
+<label><input type="radio" name="scenario" id="noFeedback"> Falta de retorno do motor</label>
+</div>
+<h2>2. Comande a esteira</h2>
+<div class="controls"><button type="button" id="forward" class="primary">Ligar em avanço →</button><button type="button" id="reverse">← Ligar em retorno</button><button type="button" id="stop" class="stop">Parar</button><button type="button" id="reset" disabled>Rearmar falha</button></div>
+<details class="settings"><summary>Testar perda da autorização de marcha</summary><p><label><input id="enable" type="checkbox" checked> Autorização de marcha (permissivo)</label></p></details>
+<div class="machine" id="machine" aria-hidden="true"><div class="belt"></div><div class="piece"></div></div>
+<h2>3. Observe o resultado</h2>
+<div class="signals">
+<div class="signal" id="orderBox"><span>Ordem ao motor</span><strong id="order">Desligada</strong></div>
+<div class="signal" id="feedbackBox"><span>Retorno do motor</span><strong id="feedback">Desligado</strong></div>
+<div class="signal" id="statusBox"><span>Estado da esteira</span><strong id="state">Parada</strong></div>
+</div>
+<p id="message" class="message" role="status"></p>
 </section>
-<section><h2>Roteiro de teste</h2><ol><li>Solicite avanço e confirme a marcha. Tente solicitar retorno durante o avanço.</li><li>Pare, solicite retorno e deixe passar cinco segundos sem confirmação.</li><li>Rearme. Confira que o modelo volta ao repouso e aguarda uma nova ordem.</li></ol></section>
+<section class="panel"><h2>O que o teste demonstra</h2><div class="experiments">
+<article><h3>Marcha confirmada</h3><p>Em operação normal, ligue em avanço. O retorno chega em cerca de um segundo e a peça começa a se mover.</p></article>
+<article><h3>Intertravamento</h3><p>Com a esteira avançando, tente ligar em retorno. A ordem é bloqueada. Pare antes de mudar de sentido.</p></article>
+<article><h3>Falha de retorno</h3><p>Com a esteira parada, selecione falta de retorno e mande ligar. Após cinco segundos, a ordem cai e a falha aparece. Rearme para testar novamente.</p></article>
+</div></section>
+</main>
 <script>
 'use strict';
 const $=id=>document.getElementById(id);
-let order='',confirmed=false,failed=false,seconds=0;
-function update(message){
- $('state').textContent=failed?'Falha':!order?'Repouso':order+(confirmed?' confirmado':' aguardando retorno');
- $('time').textContent=seconds+' s';
+const model={direction:'',confirmed:false,fault:false,timer:null};
+const directionText={forward:'Avanço',reverse:'Retorno'};
+function clearOrder(){
+ if(model.timer!==null)clearTimeout(model.timer);
+ model.timer=null;
+ model.direction='';
+ model.confirmed=false;
+}
+function display(message){
+ const direction=directionText[model.direction];
+ $('order').textContent=direction||'Desligada';
+ $('feedback').textContent=model.confirmed?'Marcha confirmada':'Desligado';
+ $('state').textContent=model.fault?'Falha de retorno':model.confirmed?'Em '+direction.toLowerCase():direction?'Aguardando retorno':'Parada';
+ $('machine').className='machine'+(model.confirmed?' '+model.direction:'');
+ $('orderBox').dataset.on=Boolean(direction);
+ $('feedbackBox').dataset.on=model.confirmed;
+ $('statusBox').dataset.alert=model.fault;
+ $('reset').disabled=!model.fault||!$('enable').checked;
+ $('normal').disabled=Boolean(direction);
+ $('noFeedback').disabled=Boolean(direction);
  $('message').textContent=message;
 }
-function clearOrder(){order='';confirmed=false;seconds=0}
-function request(direction){
- if(failed||!$('enable').checked){update('Marcha bloqueada. Confira permissivo e falha.');return}
- if(order){update(order===direction?'A direção já foi solicitada.':'Direção oposta bloqueada pelo intertravamento.');return}
- order=direction;confirmed=false;seconds=0;
- update('Ordem enviada. Confirme a marcha.');
+function start(direction){
+ if(model.fault){display('Rearme a falha antes de ligar.');return}
+ if(!$('enable').checked){display('Marcha bloqueada. Restabeleça a autorização de marcha.');return}
+ if(model.direction){
+  display(model.direction===direction?'A ordem já está ativa.':'Intertravamento: pare a esteira antes de inverter o sentido.');
+  return;
+ }
+ const noFeedback=$('noFeedback').checked;
+ model.direction=direction;
+ display(noFeedback?'Ordem enviada. O modelo aguarda o retorno por até cinco segundos.':'Ordem enviada. O motor está respondendo.');
+ model.timer=setTimeout(()=>{
+  model.timer=null;
+  if(noFeedback){
+   clearOrder();
+   model.fault=true;
+   display('O motor não confirmou em cinco segundos. A ordem foi desligada. Rearme para um novo teste.');
+  }else{
+   model.confirmed=true;
+   display('O motor confirmou a marcha. A esteira está em '+directionText[direction].toLowerCase()+'.');
+  }
+ },noFeedback?5000:900);
 }
-$('forward').onclick=()=>request('Avanço');
-$('reverse').onclick=()=>request('Retorno');
-$('stop').onclick=()=>{clearOrder();update(failed?'Ordem cancelada. A falha segue registrada.':'Parada confirmada no modelo.')};
-$('ack').onclick=()=>{if(!order){update('Nenhuma ordem pendente.');return}confirmed=true;update('Marcha confirmada.')};
-$('tick').onclick=()=>{if(!order||confirmed){update('Nenhuma confirmação em espera.');return}
- if(++seconds>=5){clearOrder();seconds=5;failed=true;update('Prazo excedido. Ordem cancelada.')}else update('Aguardando retorno.');
+$('forward').onclick=()=>start('forward');
+$('reverse').onclick=()=>start('reverse');
+$('stop').onclick=()=>{clearOrder();display(model.fault?'A esteira está parada. Rearme para limpar a falha.':'Esteira parada. Você pode solicitar uma nova direção.')};
+$('enable').onchange=()=>{
+ if(!$('enable').checked){clearOrder();display('Autorização de marcha retirada. A esteira foi parada.')}
+ else display('Autorização restabelecida. Envie nova ordem para ligar.');
 };
-$('enable').onchange=()=>{if(!$('enable').checked){clearOrder();update('Permissivo perdido. Ordem cancelada.')}else update('Permissivo disponível. Envie uma nova ordem.')};
-$('reset').onclick=()=>{if(!$('enable').checked){update('Rearme bloqueado pelo permissivo.');return}if(!failed){update('Nenhuma falha para rearmar.');return}failed=false;clearOrder();update('Falha rearmada. Aguarda nova ordem.')};
-update('Aguardando comando.');
-</script></html>
+$('reset').onclick=()=>{
+ if(!model.fault||!$('enable').checked)return;
+ clearOrder();model.fault=false;
+ display('Falha rearmada. A esteira está parada e aguarda nova ordem.');
+};
+display('Comece em operação normal. Clique em Ligar em avanço.');
+</script>
+</body></html>
