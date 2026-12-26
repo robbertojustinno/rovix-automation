@@ -139,6 +139,9 @@ function renderLesson(){
     const resource=element('p','',theoryStage,'guide-links');
     const all=element('a','Guias visuais da disciplina',resource);
     all.href='guias-visuais.html#'+current.visual;
+    resource.append(' · ');
+    const simulator=element('a','Painel de simulação',resource);
+    simulator.href='paineis.html?trilha='+current.visual;
   }
   element('p',lesson.theory,theoryStage);
   if(lesson.reading){

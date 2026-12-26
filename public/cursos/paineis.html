@@ -1,0 +1,144 @@
+<!doctype html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Painéis de simulação | ROVIX Cursos</title>
+<style>
+:root{color-scheme:dark;--bg:#0d171f;--box:#172731;--line:#3a5361;--gold:#f4bc81;--mint:#83e6c5;--white:#faf3e9}*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--white);font:16px/1.5 system-ui,sans-serif;border-top:5px solid var(--gold)}main{width:min(1110px,calc(100% - 32px));margin:22px auto 50px}a{color:var(--gold)}h1{font:500 clamp(40px,8vw,70px)/1.05 Georgia,serif;margin:22px 0 10px}h2{margin:6px 0 14px}p{color:#cbd7df;max-width:72ch}.tabs,.controls{display:flex;flex-wrap:wrap;gap:9px;margin:14px 0}button,.tabs a{padding:10px 14px;background:#263d4a;border:1px solid #638091;border-radius:8px;color:white;font:inherit;text-decoration:none;cursor:pointer}button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid var(--gold);outline-offset:3px}.tabs a[aria-current],button.primary{background:var(--gold);color:#17120d;font-weight:700}.panel{background:var(--box);border:1px solid var(--line);border-radius:15px;padding:18px;margin:15px 0}.chain{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(180px,100%),1fr));gap:12px;margin:18px 0}.node{position:relative;background:#101d26;border:2px solid #405663;border-radius:12px;padding:13px;min-height:107px}.node.live{border-color:var(--mint);background:#14332e}.node.alert{border-color:#f0a18e;background:#3d2a2c}.node span{display:block;color:#c5d4dd;font-size:14px}.node strong{display:block;margin-top:5px;font-size:20px}.node small{display:block;color:var(--mint);margin-top:4px}.node.alert small{color:#ffc2b3}.feedback{min-height:3em;color:var(--gold);font-weight:650}.fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(170px,100%),1fr));gap:12px;margin:10px 0}.fields label{display:grid;gap:5px}.fields input,.fields select{font:inherit;min-width:0;padding:6px 8px}.rail{height:68px;background:repeating-linear-gradient(90deg,#405460 0 22px,#223340 22px 36px);background-size:36px 100%;border:2px solid #72858d;border-radius:9px;position:relative;overflow:hidden}.rail span{position:absolute;left:calc(50% - 30px);top:10px;background:#d3a86b;width:60px;height:42px;border:2px solid #ffdcac;border-radius:5px}.rail.running{animation:belt .35s linear infinite}.rail.running span{animation:move 2.8s linear infinite}@keyframes belt{to{background-position:36px 0}}@keyframes move{from{left:-60px}to{left:100%}}@media(prefers-reduced-motion:reduce){.rail,.rail span{animation:none!important}}[hidden]{display:none!important}
+</style>
+<main><a href="./">← ROVIX Cursos</a><h1>Painéis de simulação</h1><p>Altere um comando ou valor e acompanhe a resposta em cada etapa. Todos os cenários são didáticos e simulados.</p>
+<nav class="tabs" id="tabs" aria-label="Disciplinas"></nav><section class="panel" id="sim" aria-label="Simulador da disciplina"></section>
+<noscript>Ative o JavaScript para usar os painéis.</noscript></main>
+<script>
+'use strict';
+const app=document.getElementById('sim');
+const tracks={
+ comandos:['Comandos Elétricos','Observe o botão de partida, a bobina K1, o auxiliar de selagem e o motor.'],
+ clp:['CLP e Redes','Mude o sensor físico, execute uma varredura e leia o valor no cliente Modbus simulado.'],
+ instrumentacao:['Instrumentação e PID','Mova o nível do tanque e observe as conversões do transmissor ao indicador.'],
+ supervisorio:['Supervisório · Elipse E3','Varie o nível, interrompa a comunicação ou reconheça um alarme e observe a tela.'],
+ calibracao:['Calibração','Selecione um ponto de teste e compare a corrente ideal com a medida.']
+};
+const key=new URLSearchParams(location.search).get('trilha');
+const track=Object.hasOwn(tracks,key)?key:'comandos';
+function el(tag,text,parent=app,cls){
+ const n=document.createElement(tag);if(text)n.textContent=text;if(cls)n.className=cls;parent.append(n);return n;
+}
+function action(parent,label,run,primary=false){
+ const b=el('button',label,parent,primary?'primary':'');b.type='button';b.addEventListener('click',run);return b;
+}
+function label(parent,caption,type,data={}){
+ const l=el('label',caption,parent),input=el('input','',l);Object.assign(input,{type,...data});return input;
+}
+const f=(n,dp=2)=>new Intl.NumberFormat('pt-BR',{maximumFractionDigits:dp}).format(n);
+for(const [id,[title]] of Object.entries(tracks)){
+ const a=el('a',title,document.getElementById('tabs'));a.href='?trilha='+id;if(id===track)a.setAttribute('aria-current','page');
+}
+el('h2',tracks[track][0]);
+el('p',tracks[track][1]);
+const toolbar=el('div','',app,'fields');
+const buttons=el('div','',app,'controls');
+const chain=el('div','',app,'chain');
+const msg=el('p','',app,'feedback');msg.setAttribute('role','status');
+const link=el('a','Voltar à trilha');
+link.href='sala.html?trilha='+track;
+function node(title){
+ const box=el('div','',chain,'node');
+ el('span',title,box);
+ const value=el('strong','',box),state=el('small','',box);
+ return (text,on=false,detail='',alert=false)=>{
+  value.textContent=text;state.textContent=detail;box.className='node'+(on?' live':'')+(alert?' alert':'');
+ };
+}
+function comandos(){
+ const stop=label(toolbar,'Contato de parada disponível','checkbox',{checked:true});
+ const block=label(toolbar,'Simular proteção atuada','checkbox');
+ const start=node('Botão de partida'),permit=node('Parada NF e proteção'),coil=node('Bobina K1'),seal=node('Auxiliar de selagem'),motor=node('Motor');
+ const rail=el('div','',app,'rail');rail.setAttribute('aria-hidden','true');el('span','',rail);
+ let running=false,pulse=false,pulseTimer;
+ function update(){
+  const ok=stop.checked&&!block.checked;
+  if(!ok)running=false;
+  start(pulse?'Pulso ativo':'Solto',pulse,'Contato NA');
+  permit(ok?'Caminho fechado':'Caminho aberto',ok,block.checked?'Proteção atuada':'Permissivo de marcha',!ok);
+  coil(running?'Energizada':'Desenergizada',running);
+  seal(running?'Fechado':'Aberto',running,'Mantém K1 após soltar partida');
+  motor(running?'Em marcha':'Parado',running);
+  rail.className='rail'+(running?' running':'');
+ }
+ action(buttons,'Ligar',()=>{clearTimeout(pulseTimer);pulse=true;if(stop.checked&&!block.checked){running=true;msg.textContent='K1 energizou. O auxiliar fecha e mantém a marcha quando o pulso acaba.'}else msg.textContent='O caminho de comando está aberto. K1 não pode energizar.';update();pulseTimer=setTimeout(()=>{pulse=false;update()},900)},true);
+ action(buttons,'Parar',()=>{clearTimeout(pulseTimer);running=false;pulse=false;msg.textContent='A parada abriu o comando. K1 e a selagem foram desligados.';update()});
+ for(const control of [stop,block])control.addEventListener('change',()=>{msg.textContent='Confira o caminho de comando. Restabelecer a autorização não dá uma nova partida.';update()});
+ update();
+}
+function clp(){
+ const sensor=label(toolbar,'Sensor de peça acionado','checkbox');
+ const fault=label(toolbar,'Simular comunicação interrompida','checkbox');
+ const physical=node('Sensor físico'),image=node('Imagem de entrada'),logic=node('Lógica do CLP'),output=node('Saída comandada'),client=node('Cliente Modbus');
+ let sampled=false,last=null;
+ function update(){
+  physical(sensor.checked?'1':'0',sensor.checked);
+  image(sampled?'1':'0',sampled);
+  logic(sampled?'Verdadeiro':'Falso',sampled);
+  output(sampled?'Motor solicitado':'Motor parado',sampled);
+  client(last===null?'Sem leitura':String(Number(last)),last!==null&&!fault.checked,fault.checked?'Dado indisponível ou antigo':'Última leitura',fault.checked);
+ }
+ action(buttons,'Executar uma varredura',()=>{sampled=sensor.checked;msg.textContent='A entrada foi lida e o comando calculado para esta varredura.';update()},true);
+ action(buttons,'Ler no cliente',()=>{if(!fault.checked)last=sampled;msg.textContent=fault.checked?'A leitura falhou. A última amostra fica marcada como antiga.':'O cliente recebeu a imagem da saída do CLP.';update()});
+ for(const c of [sensor,fault])c.addEventListener('change',update);
+ msg.textContent='Altere o sensor e compare a entrada antes e depois da varredura.';
+ update();
+}
+function instrumentation(){
+ const level=label(toolbar,'Nível do tanque (%)','range',{min:0,max:100,value:50});
+ const sp=label(toolbar,'Setpoint (%)','number',{min:0,max:100,value:60});
+ const tank=node('Processo'),trans=node('Transmissor'),input=node('Entrada analógica'),pv=node('Indicação'),controller=node('Ação proporcional');
+ function update(){
+  const n=Number(level.value),target=Math.min(100,Math.max(0,Number(sp.value)));
+  const ma=4+16*n/100,raw=Math.round(n*10),error=target-n,out=Math.max(0,Math.min(100,50+error));
+  tank(n+'%',true,'Nível real simulado');
+  trans(f(ma)+' mA',true,'Escala linear 4–20 mA');
+  input(String(raw),true,'Contagem de 0 a 1.000');
+  pv(f(raw/10)+'%',true,'Variável de processo');
+  controller(f(out)+'%',true,'Saída = 50% + erro, limitada entre 0% e 100%');
+  msg.textContent='Erro (SP − PV): '+f(error)+' pontos percentuais. Este exemplo usa apenas ação proporcional.';
+ }
+ for(const c of [level,sp])c.addEventListener('input',update);
+ update();
+}
+function scada(){
+ const level=label(toolbar,'Nível do tanque (%)','range',{min:0,max:100,value:72});
+ const online=label(toolbar,'Comunicação disponível','checkbox',{checked:true});
+ const process=node('CLP'),driver=node('Driver'),viewer=node('Viewer'),alert=node('Alarme alto');
+ let last=72,active=false,ack=false;
+ function update(){
+  const n=Number(level.value);
+  if(online.checked){
+   last=n;
+   if(!active&&last>=85){active=true;ack=false}
+   if(active&&last<=82){active=false;ack=false}
+  }
+  process(n+'%',true,'Valor na origem');
+  driver(online.checked?'Comunicando':'Sem comunicação',online.checked,'Qualidade do canal',!online.checked);
+  viewer(last+'%',online.checked,online.checked?'Medida atualizada':'Última medida válida',!online.checked);
+  alert(active?(ack?'Ativo reconhecido':'Ativo'):'Normal',!active,!online.checked?'Último estado válido':'Ativa em 85% · normaliza em 82%',active);
+  ackBtn.disabled=!online.checked||!active||ack;
+  msg.textContent=online.checked?'O Viewer recebe o nível atual. Reconhecer o alarme registra ciência da condição.':'O CLP ainda varia, mas o Viewer preserva a última leitura com indicação de perda de comunicação.';
+ }
+ const ackBtn=action(buttons,'Reconhecer alarme',()=>{if(online.checked&&active&&!ack){ack=true;update()}});
+ level.addEventListener('input',update);online.addEventListener('change',update);update();
+}
+function calibration(){
+ const pt=label(toolbar,'Ponto da faixa (%)','number',{min:0,max:100,step:25,value:50});
+ const actual=label(toolbar,'Corrente medida (mA)','number',{min:0,max:30,step:.001,value:12.080});
+ const reference=node('Ponto de ensaio'),ideal=node('Saída ideal'),measured=node('Saída medida'),error=node('Erro de indicação'),decision=node('Regra de decisão');
+ function update(){
+  if([pt,actual].some(x=>x.value===''||!x.validity.valid)){msg.textContent='Use um ponto de 0 a 100% em passos de 25 e uma corrente de 0 a 30 mA.';return}
+  const p=Number(pt.value),m=Number(actual.value),target=4+16*p/100,e=Math.round((m-target)*1000),limit=100,u=30;
+  const status=Math.abs(e)+u<=limit?'Aceito':Math.abs(e)-u>limit?'Fora do limite':'Em revisão';
+  reference(p+'%',true);ideal(f(target,3)+' mA',true);measured(f(m,3)+' mA',true);
+  error(f(e/1000,3)+' mA',true,'Medida − ideal');
+  decision(status,status==='Aceito','Limite 0,100 mA · U 0,030 mA',status!=='Aceito');
+  msg.textContent='Variação simulada. A decisão usa o erro absoluto e a incerteza expandida desta prática.';
+ }
+ action(buttons,'Calcular e comparar',update,true);update();
+}
+({comandos,clp,instrumentacao:instrumentation,supervisorio:scada,calibracao:calibration})[track]();
+</script>
+</html>
